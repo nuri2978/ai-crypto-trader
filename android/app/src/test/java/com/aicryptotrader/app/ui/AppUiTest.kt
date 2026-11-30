@@ -18,6 +18,8 @@ import androidx.compose.ui.test.pinch
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -86,7 +88,7 @@ class AppUiTest {
             compose.waitUntil(timeoutMs, cond)
         } catch (e: Throwable) {
             val texts = compose.onAllNodes(hasText("", substring = true), useUnmergedTree = true).fetchSemanticsNodes()
-                .flatMap { n -> n.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Text).orEmpty().map { it.text } }
+                .flatMap { n -> n.config.getOrNull(SemanticsProperties.Text)?.map { t -> t.text }.orEmpty() }
             throw AssertionError("Timeout waiting for $what\nrequests=${backend.requests.takeLast(25)}\nscreen=${texts.take(60)}", e)
         }
     }
