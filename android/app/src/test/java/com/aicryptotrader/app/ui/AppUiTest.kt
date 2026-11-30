@@ -83,19 +83,28 @@ class AppUiTest {
         compose.waitForIdle()
     }
 
-    /** waitUntil that, on timeout, reports the requests seen and any error text on screen. */
-    private fun waitOrDump(what: String, timeoutMs: Long = 40_000, cond: () -> Boolean) {
-        try {
-            compose.waitUntil(timeoutMs, cond)
-        } catch (e: Throwable) {
-            val texts = compose.onAllNodes(hasText("", substring = true), useUnmergedTree = true).fetchSemanticsNodes()
-                .flatMap { n -> n.config.getOrNull(SemanticsProperties.Text)?.map { t -> t.text }.orEmpty() }
-            val stacks = Thread.getAllStackTraces().entries
-                .filter { (t, st) -> t.name.contains("Main") || st.any { it.className.contains("aicryptotrader") || it.className.contains("room") } }
-                .joinToString("\n") { (t, st) -> "THREAD ${t.name}: " + st.take(18).joinToString(" <- ") }
-            backend.mark("timeout $what")
-            throw AssertionError("Timeout waiting for $what\nlog=${backend.log.takeLast(30).joinToString("\n")}\nscreen=${texts.take(60)}\n$stacks", e)
+    /**
+     * Waits for [cond] while also letting the (paused) Robolectric main-looper clock advance
+     * in 50 ms steps, so coroutine delays in the app run as they would on a device. Fails if the
+     * app needed more than [maxAppDelayMs] of simulated time, or [timeoutMs] of real time.
+     */
+    private fun waitOrDump(what: String, timeoutMs: Long = 40_000, maxAppDelayMs: Long = 5_000, cond: () -> Boolean) {
+        val looper = shadowOf(Looper.getMainLooper())
+        val deadline = System.nanoTime() + timeoutMs * 1_000_000
+        var simulated = 0L
+        while (true) {
+            compose.waitForIdle()
+            if (cond()) break
+            if (System.nanoTime() > deadline || simulated > maxAppDelayMs) {
+                val texts = compose.onAllNodes(hasText("", substring = true), useUnmergedTree = true).fetchSemanticsNodes()
+                    .flatMap { n -> n.config.getOrNull(SemanticsProperties.Text)?.map { t -> t.text }.orEmpty() }
+                backend.mark("timeout $what (simulated ${simulated}ms)")
+                throw AssertionError("Timeout waiting for $what after ${simulated}ms simulated\nlog=${backend.log.takeLast(30).joinToString("\n")}\nscreen=${texts.take(60)}")
+            }
+            Thread.sleep(10)
+            if (!cond()) { looper.idleFor(50, TimeUnit.MILLISECONDS); simulated += 50 }
         }
+        if (simulated > 0) backend.mark("$what needed ${simulated}ms simulated app time")
     }
 
     private fun scrollDashboardTop() {
