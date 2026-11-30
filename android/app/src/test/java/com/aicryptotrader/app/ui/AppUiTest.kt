@@ -11,6 +11,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
@@ -66,6 +67,18 @@ class AppUiTest {
         }
     }
 
+    private fun scrollDashboardTop() {
+        runCatching { compose.onNodeWithTag("dashboard_list").performScrollToIndex(0) }
+        compose.waitForIdle()
+    }
+
+    /** Waits for a node at the top of the dashboard (banners), scrolling up while waiting. */
+    private fun waitTopTag(tag: String, timeoutMs: Long = 15_000) =
+        compose.waitUntil(timeoutMs) {
+            runCatching { compose.onNodeWithTag("dashboard_list").performScrollToIndex(0) }
+            compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty()
+        }
+
     private fun waitTag(tag: String, timeoutMs: Long = 15_000) =
         compose.waitUntil(timeoutMs) { compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty() }
 
@@ -77,6 +90,7 @@ class AppUiTest {
         compose.onNodeWithText("$95.000,00").assertIsDisplayed()
         compose.onNodeWithText("Bitcoin").assertIsDisplayed()
         compose.onNodeWithText("+2,50%").assertIsDisplayed()
+        scrollDashboardTop()
         compose.onNodeWithText("Bağlı").assertIsDisplayed()
         compose.onNodeWithText("Yükseliş").assertIsDisplayed()
         compose.onNodeWithTag("last_update").assertIsDisplayed()
@@ -94,7 +108,7 @@ class AppUiTest {
         chart.performTouchInput { swipeRight() }
         chart.performTouchInput { swipeLeft() }
         for (tf in listOf("1m", "5m", "15m", "4h", "1d", "1h")) {
-            compose.onNodeWithTag("tf_$tf").performClick()
+            compose.onNodeWithTag("tf_$tf").performScrollTo().performClick()
             compose.waitUntil(10_000) { backend.requests.any { it.contains("ETH") && it.contains("timeframe=$tf") } }
             waitTag("candle_chart")
         }
@@ -119,22 +133,23 @@ class AppUiTest {
         backend.online = false
         // Let the periodic refresh (15 s default) fire.
         shadowOf(Looper.getMainLooper()).idleFor(16, TimeUnit.SECONDS)
-        waitTag("connection_banner")
+        waitTopTag("connection_banner")
         compose.onNodeWithText("Backend bağlantısı kesildi").assertIsDisplayed()
-        waitTag("stale_banner") // cached prices remain visible with last update time
+        waitTopTag("stale_banner") // cached prices remain visible with last update time
         waitCoin("BTC")
 
         backend.online = true
         // Automatic back-off retry (2 s) reconnects without user action.
         repeat(5) { shadowOf(Looper.getMainLooper()).idleFor(1, TimeUnit.SECONDS); compose.waitForIdle() }
         compose.waitUntil(15_000) { compose.onAllNodes(hasTestTag("connection_banner")).fetchSemanticsNodes().isEmpty() }
+        scrollDashboardTop()
         compose.onNodeWithText("Bağlı").assertIsDisplayed()
     }
 
     @Test fun manualRetryAfterDisconnect() {
         backend.online = false
         scenario = ActivityScenario.launch(MainActivity::class.java)
-        waitTag("connection_banner")
+        waitTopTag("connection_banner")
         backend.online = true
         compose.onNodeWithText("Yeniden dene").performClick()
         waitCoin("BTC")
@@ -148,10 +163,10 @@ class AppUiTest {
         waitText("Geçerli bir IPv4")
         compose.onNodeWithTag("host_field").performTextReplacement(backend.host)
         compose.onNodeWithTag("port_field").performTextReplacement(backend.port.toString())
-        compose.onNodeWithTag("test_button").performClick()
+        compose.onNodeWithTag("test_button").performScrollTo().performClick()
         waitTag("test_result_ok")
         compose.onNodeWithTag("port_field").performTextReplacement("1")
-        compose.onNodeWithTag("test_button").performClick()
+        compose.onNodeWithTag("test_button").performScrollTo().performClick()
         waitTag("test_result_fail")
         compose.onNodeWithTag("theme_LIGHT").performScrollTo().performClick()
         compose.onNodeWithTag("refresh_30 sn").performScrollTo().performClick()
