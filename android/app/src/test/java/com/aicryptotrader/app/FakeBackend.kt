@@ -20,6 +20,9 @@ class FakeBackend {
     /** Server clock used for Binance responses. */
     @Volatile var serverClock: () -> Long = System::currentTimeMillis
     val requests: MutableList<String> = Collections.synchronizedList(mutableListOf())
+    val log: MutableList<String> = Collections.synchronizedList(mutableListOf())
+    val t0 = java.lang.System.nanoTime()
+    fun mark(event: String) { log += "${(java.lang.System.nanoTime() - t0) / 1_000_000}ms MARK $event" }
 
     private val base = mapOf("BTC/USDT" to 95000.0, "ETH/USDT" to 3400.0, "SOL/USDT" to 180.0)
     private val tfMs = mapOf("1m" to 60_000L, "5m" to 300_000L, "15m" to 900_000L, "1h" to 3_600_000L, "4h" to 14_400_000L, "1d" to 86_400_000L)
@@ -29,6 +32,7 @@ class FakeBackend {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val path = request.path ?: ""
                 requests += path
+                log += "${(java.lang.System.nanoTime() - t0) / 1_000_000}ms ${path.take(70)}"
                 if (!online) return MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START)
                 binanceError?.let { if (path.startsWith("/api/v3")) return MockResponse().setResponseCode(it) }
                 return when {

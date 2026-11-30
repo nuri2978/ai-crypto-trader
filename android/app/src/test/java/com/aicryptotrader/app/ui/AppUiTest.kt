@@ -77,6 +77,7 @@ class AppUiTest {
 
     /** Chip rows scroll horizontally inside a vertically scrolling screen: bring the row, then the chip, into view. */
     private fun clickChip(prefix: String, value: String) {
+        backend.mark("click $prefix$value")
         compose.onNodeWithTag(prefix + "row").performScrollTo()
         compose.onNodeWithTag(prefix + value).performScrollTo().performClick()
         compose.waitForIdle()
@@ -90,9 +91,10 @@ class AppUiTest {
             val texts = compose.onAllNodes(hasText("", substring = true), useUnmergedTree = true).fetchSemanticsNodes()
                 .flatMap { n -> n.config.getOrNull(SemanticsProperties.Text)?.map { t -> t.text }.orEmpty() }
             val stacks = Thread.getAllStackTraces().entries
-                .filter { (_, st) -> st.any { it.className.contains("aicryptotrader") || it.className.contains("okhttp3") || it.className.contains("room") } }
+                .filter { (t, st) -> t.name.contains("Main") || st.any { it.className.contains("aicryptotrader") || it.className.contains("room") } }
                 .joinToString("\n") { (t, st) -> "THREAD ${t.name}: " + st.take(18).joinToString(" <- ") }
-            throw AssertionError("Timeout waiting for $what\nrequests=${backend.requests.takeLast(25)}\nscreen=${texts.take(60)}\n$stacks", e)
+            backend.mark("timeout $what")
+            throw AssertionError("Timeout waiting for $what\nlog=${backend.log.takeLast(30).joinToString("\n")}\nscreen=${texts.take(60)}\n$stacks", e)
         }
     }
 
