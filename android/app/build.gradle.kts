@@ -79,8 +79,10 @@ ksp {
 tasks.withType<Test>().configureEach {
     // MockWebServer does a reverse DNS lookup per request; IPv4 keeps it on /etc/hosts (fast on CI).
     systemProperty("java.net.preferIPv4Stack", "true")
+    // A hanging test must not block CI for hours.
+    timeout.set(java.time.Duration.ofMinutes(25))
     testLogging {
-        events("failed")
+        events("started", "failed")
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
         showStackTraces = true
     }
