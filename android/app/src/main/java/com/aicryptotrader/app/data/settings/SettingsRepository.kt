@@ -13,11 +13,20 @@ import kotlinx.coroutines.flow.map
 
 enum class ThemeMode { DARK, LIGHT, SYSTEM }
 
+/** Where market data comes from. */
+enum class DataSourceMode {
+    /** Built-in engine on the phone talks to Binance directly (all-in-one, default). */
+    LOCAL,
+    /** External FastAPI Market Data Engine on the local network. */
+    REMOTE,
+}
+
 data class AppSettings(
     val host: String,
     val port: Int,
     val refreshSeconds: Int,
     val theme: ThemeMode,
+    val source: DataSourceMode = DataSourceMode.LOCAL,
 ) {
     val baseUrl: String get() = BackendAddress.baseUrl(host, port)
 
@@ -57,6 +66,7 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
         val PORT = intPreferencesKey("port")
         val REFRESH = intPreferencesKey("refresh_seconds")
         val THEME = stringPreferencesKey("theme")
+        val SOURCE = stringPreferencesKey("source")
     }
 
     private val defaultHost: String = if (isEmulator()) AppSettings.EMULATOR_HOST else AppSettings.DEFAULT_LAN_HOST
@@ -67,6 +77,7 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
             port = p[Keys.PORT] ?: AppSettings.DEFAULT_PORT,
             refreshSeconds = p[Keys.REFRESH] ?: AppSettings.DEFAULT_REFRESH,
             theme = p[Keys.THEME]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() } ?: ThemeMode.DARK,
+            source = p[Keys.SOURCE]?.let { runCatching { DataSourceMode.valueOf(it) }.getOrNull() } ?: DataSourceMode.LOCAL,
         )
     }.distinctUntilChanged()
 
@@ -82,6 +93,10 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
 
     suspend fun setRefreshSeconds(sec: Int) {
         dataStore.edit { it[Keys.REFRESH] = sec.coerceIn(5, 300) }
+    }
+
+    suspend fun setSource(mode: DataSourceMode) {
+        dataStore.edit { it[Keys.SOURCE] = mode.name }
     }
 
     suspend fun setTheme(mode: ThemeMode) {

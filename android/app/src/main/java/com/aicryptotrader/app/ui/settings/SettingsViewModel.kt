@@ -6,6 +6,7 @@ import com.aicryptotrader.app.data.ApiException
 import com.aicryptotrader.app.data.MarketRepository
 import com.aicryptotrader.app.data.settings.AppSettings
 import com.aicryptotrader.app.data.settings.BackendAddress
+import com.aicryptotrader.app.data.settings.DataSourceMode
 import com.aicryptotrader.app.data.settings.SettingsRepository
 import com.aicryptotrader.app.data.settings.ThemeMode
 import com.aicryptotrader.app.domain.model.AppError
@@ -63,10 +64,11 @@ class SettingsViewModel(
 
     fun testConnection() {
         val f = _form.value
-        if (!f.valid) return
+        val local = settings.value?.source != DataSourceMode.REMOTE
+        if (!local && !f.valid) return
         _form.update { it.copy(test = TestResult.Running) }
         viewModelScope.launch {
-            val r = repo.testConnection(BackendAddress.baseUrl(f.host, f.port.toInt()))
+            val r = if (local) repo.testExchange() else repo.testConnection(BackendAddress.baseUrl(f.host, f.port.toInt()))
             _form.update {
                 it.copy(
                     test = r.fold(
@@ -88,5 +90,10 @@ class SettingsViewModel(
     }
 
     fun setRefresh(sec: Int) = viewModelScope.launch { settingsRepo.setRefreshSeconds(sec) }
+    fun setSource(mode: DataSourceMode) = viewModelScope.launch {
+        _form.update { it.copy(test = TestResult.Idle) }
+        settingsRepo.setSource(mode)
+    }
+
     fun setTheme(mode: ThemeMode) = viewModelScope.launch { settingsRepo.setTheme(mode) }
 }

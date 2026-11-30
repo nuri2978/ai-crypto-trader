@@ -34,6 +34,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aicryptotrader.app.R
+import com.aicryptotrader.app.data.settings.DataSourceMode
 import com.aicryptotrader.app.domain.model.ConnectionState
 import com.aicryptotrader.app.domain.model.MarketTrend
 import com.aicryptotrader.app.domain.model.Ticker
@@ -66,6 +67,7 @@ fun DashboardScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val connection by viewModel.connection.collectAsStateWithLifecycle()
+    val appSettings by viewModel.settings.collectAsStateWithLifecycle()
     val snapshot = state.snapshot
 
     PullToRefreshBox(
@@ -94,7 +96,13 @@ fun DashboardScreen(
                     StaleBanner(if (snapshot.fromCache) snapshot.fetchedAt else snapshot.tickers.minOf { it.lastCandleCloseTime })
                 }
             }
-            item { ConnectionCard(connection) }
+            item {
+                ConnectionCard(
+                    connection,
+                    if (appSettings?.source == DataSourceMode.REMOTE) appSettings?.let { "${it.host}:${it.port}" } ?: ""
+                    else stringResource(R.string.source_local_short),
+                )
+            }
             item {
                 OverviewCard(stringResource(R.string.tracked_pairs), (snapshot?.tickers?.size ?: 0).toString(), TradingTheme.colors.neutral)
             }
@@ -142,7 +150,7 @@ private fun OverviewCard(title: String, value: String, color: Color, sub: String
 }
 
 @Composable
-private fun ConnectionCard(connection: ConnectionState) {
+private fun ConnectionCard(connection: ConnectionState, sourceLabel: String) {
     val colors = TradingTheme.colors
     val (text, color) = when (connection) {
         is ConnectionState.Connected -> stringResource(R.string.conn_connected) to colors.up
@@ -150,13 +158,14 @@ private fun ConnectionCard(connection: ConnectionState) {
         ConnectionState.Connecting, ConnectionState.Unknown -> stringResource(R.string.conn_connecting) to colors.warning
     }
     SectionCard(Modifier.fillMaxWidth().testTag("connection_card")) {
-        Text(stringResource(R.string.backend), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(stringResource(R.string.data_source), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(4.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             StatusDot(color)
             Spacer(Modifier.width(8.dp))
             Text(text, style = MaterialTheme.typography.titleMedium, color = color)
         }
+        Text(sourceLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
     }
 }
 

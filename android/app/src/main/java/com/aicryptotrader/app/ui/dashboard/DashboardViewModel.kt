@@ -3,7 +3,10 @@ package com.aicryptotrader.app.ui.dashboard
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.aicryptotrader.app.data.MarketRepository
+import com.aicryptotrader.app.data.settings.AppSettings
 import com.aicryptotrader.app.data.settings.SettingsRepository
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.stateIn
 import com.aicryptotrader.app.domain.model.AppError
 import com.aicryptotrader.app.domain.model.ConnectionState
 import com.aicryptotrader.app.domain.model.MarketSnapshot
@@ -29,6 +32,7 @@ class DashboardViewModel(
     private val _state = MutableStateFlow(DashboardUiState())
     val state: StateFlow<DashboardUiState> = _state.asStateFlow()
     val connection: StateFlow<ConnectionState> = repo.connection
+    val settings: StateFlow<AppSettings?> = settings.settings.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     private val poller = Poller(
         scope = viewModelScope,

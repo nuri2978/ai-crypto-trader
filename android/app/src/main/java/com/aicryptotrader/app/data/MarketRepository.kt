@@ -1,6 +1,9 @@
 package com.aicryptotrader.app.data
 
+import com.aicryptotrader.app.data.engine.LocalMarketEngine
 import com.aicryptotrader.app.data.local.AppDatabase
+import com.aicryptotrader.app.data.settings.DataSourceMode
+import com.aicryptotrader.app.domain.model.Ticker
 import com.aicryptotrader.app.data.local.CandleEntity
 import com.aicryptotrader.app.data.local.TickerEntity
 import com.aicryptotrader.app.data.remote.MarketApiFactory
@@ -37,10 +40,17 @@ data class CandleSeries(
     val fromCache: Boolean,
 )
 
+/**
+ * Single entry point for market data. Depending on Settings → "Veri kaynağı" the
+ * data comes from the built-in [LocalMarketEngine] (Binance directly, default)
+ * or from the external FastAPI backend. Either way the last good data is cached
+ * in Room so the UI can show it, flagged stale, while the source is unreachable.
+ */
 class MarketRepository(
     private val settings: SettingsRepository,
     private val apiFactory: MarketApiFactory,
     private val db: AppDatabase,
+    private val engine: LocalMarketEngine,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val _connection = MutableStateFlow<ConnectionState>(ConnectionState.Unknown)
@@ -56,11 +66,26 @@ class MarketRepository(
 
     private suspend fun api() = apiFactory.forBaseUrl(settings.current().baseUrl)
 
+    private suspend fun fetchTickers(): Pair<List<Ticker>, MarketTrend> =
+        when (settings.current().source) {
+            DataSourceMode.LOCAL -> engine.tickers(DEFAULT_SYMBOLS)
+            DataSourceMode.REMOTE -> ResponseValidator.tickers(api().tickers())
+        }
+
+    private suspend fun fetchCandles(symbol: String, timeframe: Timeframe, limit: Int): List<Candle> =
+        when (settings.current().source) {
+            DataSourceMode.LOCAL -> engine.candles(symbol, timeframe, limit)
+            DataSourceMode.REMOTE -> {
+                val dto = api().candles(symbol, timeframe.code, limit)
+                if (dto.timeframe != timeframe.code) throw InvalidResponseException("timeframe mismatch")
+                ResponseValidator.candles(dto)
+            }
+        }
+
     suspend fun loadTickers(): LoadResult<MarketSnapshot> {
         if (_connection.value !is ConnectionState.Connected) _connection.value = ConnectionState.Connecting
         return try {
-            val dto = api().tickers()
-            val (tickers, trend) = ResponseValidator.tickers(dto)
+            val (tickers, trend) = fetchTickers()
             val now = clock()
             db.tickerDao().replaceAll(tickers.map { TickerEntity.from(it, trend.name, now) })
             if (tickers.isNotEmpty()) _symbols.value = tickers.map { it.symbol }
@@ -83,9 +108,7 @@ class MarketRepository(
 
     suspend fun loadCandles(symbol: String, timeframe: Timeframe, limit: Int): LoadResult<CandleSeries> {
         return try {
-            val dto = api().candles(symbol, timeframe.code, limit)
-            val candles = ResponseValidator.candles(dto)
-            if (dto.timeframe != timeframe.code) throw InvalidResponseException("timeframe mismatch")
+            val candles = fetchCandles(symbol, timeframe, limit)
             val now = clock()
             db.candleDao().replace(
                 symbol, timeframe.code,
@@ -103,6 +126,17 @@ class MarketRepository(
             )
             LoadResult(series, err)
         }
+    }
+
+    /** Tests the built-in engine's connection to Binance. */
+    suspend fun testExchange(): Result<HealthInfo> = try {
+        val start = clock()
+        val host = engine.ping()
+        Result.success(HealthInfo("on-device", true, host.removePrefix("https://").trimEnd('/'), true, _symbols.value, clock() - start))
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(ApiException(mapError(e)))
     }
 
     /** Tests an arbitrary backend address without saving it (Settings → "Bağlantıyı test et"). */
@@ -130,7 +164,7 @@ class MarketRepository(
     }
 
     companion object {
-        val DEFAULT_SYMBOLS = listOf("BTC/USDT", "ETH/USDT", "SOL/USDT")
+        val DEFAULT_SYMBOLS = LocalMarketEngine.DEFAULT_SYMBOLS
 
         fun mapError(e: Throwable): AppError = when (e) {
             is SocketTimeoutException -> AppError.Timeout

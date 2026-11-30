@@ -5,6 +5,7 @@ import android.content.Context
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.preferencesDataStoreFile
 import com.aicryptotrader.app.data.MarketRepository
+import com.aicryptotrader.app.data.engine.LocalMarketEngine
 import com.aicryptotrader.app.data.local.AppDatabase
 import com.aicryptotrader.app.data.remote.MarketApiFactory
 import com.aicryptotrader.app.data.settings.SettingsRepository
@@ -19,7 +20,10 @@ class AppContainer(context: Context, inMemoryDb: Boolean = false) {
     )
     val apiFactory = MarketApiFactory()
     val database = AppDatabase.build(context, inMemoryDb)
-    val marketRepository = MarketRepository(settingsRepository, apiFactory, database)
+    /** Binance hosts used by the on-device engine; replaceable in tests. */
+    @Volatile var binanceBaseUrls: List<String> = LocalMarketEngine.DEFAULT_BASE_URLS
+    val engine = LocalMarketEngine(database.engineCandleDao(), MarketApiFactory.defaultClient(), { binanceBaseUrls })
+    val marketRepository = MarketRepository(settingsRepository, apiFactory, database, engine)
 }
 
 class AiCryptoApp : Application() {

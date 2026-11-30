@@ -53,6 +53,49 @@ data class CandleEntity(
     fun toDomain() = Candle(time, open, high, low, close, volume)
 }
 
+/** Candles owned by the on-device Market Data Engine (replaces the backend's PostgreSQL table). */
+@Entity(tableName = "engine_candles", primaryKeys = ["symbol", "timeframe", "time"])
+data class EngineCandleEntity(
+    val symbol: String,
+    val timeframe: String,
+    val time: Long,
+    val open: Double,
+    val high: Double,
+    val low: Double,
+    val close: Double,
+    val volume: Double,
+) {
+    fun toDomain() = Candle(time, open, high, low, close, volume)
+}
+
+@Dao
+interface EngineCandleDao {
+    @Query("SELECT MAX(time) FROM engine_candles WHERE symbol = :symbol AND timeframe = :tf")
+    suspend fun lastTime(symbol: String, tf: String): Long?
+
+    @Query("SELECT MIN(time) FROM engine_candles WHERE symbol = :symbol AND timeframe = :tf")
+    suspend fun firstTime(symbol: String, tf: String): Long?
+
+    @Query("SELECT COUNT(*) FROM engine_candles WHERE symbol = :symbol AND timeframe = :tf")
+    suspend fun count(symbol: String, tf: String): Int
+
+    @Query("SELECT * FROM (SELECT * FROM engine_candles WHERE symbol = :symbol AND timeframe = :tf ORDER BY time DESC LIMIT :limit) ORDER BY time ASC")
+    suspend fun latest(symbol: String, tf: String, limit: Int): List<EngineCandleEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(items: List<EngineCandleEntity>)
+
+    @Query("DELETE FROM engine_candles WHERE symbol = :symbol AND timeframe = :tf")
+    suspend fun clear(symbol: String, tf: String)
+
+    /** Keeps only the newest [keep] candles of a symbol/timeframe. */
+    @Query(
+        "DELETE FROM engine_candles WHERE symbol = :symbol AND timeframe = :tf AND time < " +
+            "(SELECT time FROM engine_candles WHERE symbol = :symbol AND timeframe = :tf ORDER BY time DESC LIMIT 1 OFFSET :keep)"
+    )
+    suspend fun trim(symbol: String, tf: String, keep: Int)
+}
+
 @Dao
 interface TickerDao {
     @Query("SELECT * FROM tickers ORDER BY symbol")
@@ -89,10 +132,11 @@ interface CandleDao {
     }
 }
 
-@Database(entities = [TickerEntity::class, CandleEntity::class], version = 1, exportSchema = true)
+@Database(entities = [TickerEntity::class, CandleEntity::class, EngineCandleEntity::class], version = 2, exportSchema = true)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun tickerDao(): TickerDao
     abstract fun candleDao(): CandleDao
+    abstract fun engineCandleDao(): EngineCandleDao
 
     companion object {
         fun build(context: Context, inMemory: Boolean = false): AppDatabase =

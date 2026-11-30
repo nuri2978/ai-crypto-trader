@@ -24,6 +24,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.aicryptotrader.app.AiCryptoApp
 import com.aicryptotrader.app.FakeBackend
 import com.aicryptotrader.app.MainActivity
+import com.aicryptotrader.app.data.settings.DataSourceMode
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertTrue
@@ -46,7 +47,12 @@ class AppUiTest {
     @Before fun setUp() {
         backend = FakeBackend().start()
         val app = ApplicationProvider.getApplicationContext<AiCryptoApp>()
-        runBlocking { app.container.settingsRepository.setBackend(backend.host, backend.port) }
+        app.container.binanceBaseUrls = listOf(backend.baseUrl)
+        runBlocking {
+            app.container.settingsRepository.setBackend(backend.host, backend.port)
+            // Most UI tests use the external-backend mode (predictable prices); local mode is tested separately below.
+            app.container.settingsRepository.setSource(DataSourceMode.REMOTE)
+        }
     }
 
     @After fun tearDown() {
@@ -178,6 +184,55 @@ class AppUiTest {
         waitTag("test_result_fail")
         compose.onNodeWithTag("theme_LIGHT").performScrollTo().performClick()
         clickChip("refresh_", "30 sn")
+    }
+
+    private fun useLocalEngine() = runBlocking {
+        ApplicationProvider.getApplicationContext<AiCryptoApp>().container.settingsRepository.setSource(DataSourceMode.LOCAL)
+    }
+
+    @Test fun allInOneModeRunsEngineOnPhone() {
+        useLocalEngine()
+        launch()
+        assertTrue(backend.requests.none { it.startsWith("/api/v1") }) // no external backend involved
+        assertTrue(backend.klineRequests().any { it.contains("interval=1m") })
+        scrollDashboardTop()
+        compose.onNodeWithText("Telefon · Binance").assertIsDisplayed()
+        compose.onNodeWithText("Bağlı").assertIsDisplayed()
+        waitCoin("ETH")
+        compose.onNodeWithTag("coin_ETH").performClick()
+        waitTag("candle_chart")
+        for (tf in listOf("5m", "4h", "1d")) {
+            clickChip("tf_", tf)
+            compose.waitUntil(15_000) { backend.klineRequests().any { it.contains("ETHUSDT") && it.contains("interval=$tf") } }
+            waitTag("candle_chart")
+        }
+        compose.onNodeWithTag("back").performClick()
+        compose.onNodeWithTag("nav_analysis").performClick()
+        waitTag("indicator_summary", 20_000)
+    }
+
+    @Test fun allInOneModeReconnectsAfterInternetLoss() {
+        useLocalEngine()
+        launch()
+        backend.online = false
+        shadowOf(Looper.getMainLooper()).idleFor(16, TimeUnit.SECONDS)
+        waitTopTag("connection_banner")
+        waitTopTag("stale_banner")
+        backend.online = true
+        compose.onNodeWithText("Yeniden dene").performClick()
+        compose.waitUntil(15_000) { compose.onAllNodes(hasTestTag("connection_banner")).fetchSemanticsNodes().isEmpty() }
+    }
+
+    @Test fun settingsSwitchesDataSource() {
+        launch()
+        compose.onNodeWithTag("nav_settings").performClick()
+        waitTag("host_field")
+        compose.onNodeWithTag("source_LOCAL").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag("host_field")).fetchSemanticsNodes().isEmpty() }
+        compose.onNodeWithTag("test_exchange_button").performClick()
+        waitTag("test_result_ok")
+        compose.onNodeWithTag("source_REMOTE").performClick()
+        waitTag("host_field")
     }
 
     @Config(qualifiers = "w320dp-h568dp")

@@ -7,7 +7,9 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.aicryptotrader.app.FakeBackend
 import com.aicryptotrader.app.data.local.AppDatabase
 import com.aicryptotrader.app.data.remote.MarketApiFactory
+import com.aicryptotrader.app.data.settings.DataSourceMode
 import com.aicryptotrader.app.data.settings.SettingsRepository
+import com.aicryptotrader.app.data.engine.LocalMarketEngine
 import com.aicryptotrader.app.domain.model.AppError
 import com.aicryptotrader.app.domain.model.ConnectionState
 import com.aicryptotrader.app.domain.model.Timeframe
@@ -29,6 +31,7 @@ class MarketRepositoryTest {
     private lateinit var db: AppDatabase
     private lateinit var settings: SettingsRepository
     private lateinit var repo: MarketRepository
+    private lateinit var engine: LocalMarketEngine
 
     @Before fun setUp() = runBlocking {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
@@ -37,7 +40,9 @@ class MarketRepositoryTest {
         val file = File(ctx.filesDir, "repo_test_${System.nanoTime()}.preferences_pb")
         settings = SettingsRepository(PreferenceDataStoreFactory.create { file })
         settings.setBackend(backend.host, backend.port)
-        repo = MarketRepository(settings, MarketApiFactory(), db)
+        settings.setSource(DataSourceMode.REMOTE)
+        engine = LocalMarketEngine(db.engineCandleDao(), MarketApiFactory.defaultClient(), { listOf(backend.baseUrl) })
+        repo = MarketRepository(settings, MarketApiFactory(), db, engine)
     }
 
     @After fun tearDown() {
@@ -85,6 +90,26 @@ class MarketRepositoryTest {
         val r = repo.loadTickers()
         assertNull(r.data)
         assertEquals(AppError.Unreachable, r.error)
+    }
+
+    @Test fun localModeUsesOnDeviceEngineAndFallsBackToCache() = runBlocking {
+        settings.setSource(DataSourceMode.LOCAL)
+        val t = repo.loadTickers()
+        assertNull(t.error)
+        assertEquals(3, t.data!!.tickers.size)
+        assertTrue(backend.requests.none { it.startsWith("/api/v1") })
+        val c = repo.loadCandles("BTC/USDT", Timeframe.M5, 120)
+        assertEquals(120, c.data!!.candles.size)
+        assertTrue(repo.testExchange().isSuccess)
+
+        backend.online = false
+        val offline = repo.loadTickers()
+        assertNotNull(offline.error)
+        assertTrue(offline.data!!.fromCache)
+        assertTrue(repo.connection.value is ConnectionState.Disconnected)
+        backend.online = true
+        assertNull(repo.loadTickers().error)
+        assertTrue(repo.connection.value is ConnectionState.Connected)
     }
 
     @Test fun connectionTestReportsHealth() = runBlocking {

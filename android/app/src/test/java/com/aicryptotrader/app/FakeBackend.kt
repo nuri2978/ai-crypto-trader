@@ -8,10 +8,17 @@ import okhttp3.mockwebserver.SocketPolicy
 import java.util.Collections
 import kotlin.math.sin
 
-/** MockWebServer that speaks the backend's /api/v1 contract. Can be switched "offline". */
+/**
+ * MockWebServer that speaks both the FastAPI backend's /api/v1 contract and the
+ * subset of Binance's public API used by the on-device engine. Can be switched "offline".
+ */
 class FakeBackend {
     val server = MockWebServer()
     @Volatile var online = true
+    /** HTTP status to return for Binance endpoints instead of data (e.g. 451), or null. */
+    @Volatile var binanceError: Int? = null
+    /** Server clock used for Binance responses. */
+    @Volatile var serverClock: () -> Long = System::currentTimeMillis
     val requests: MutableList<String> = Collections.synchronizedList(mutableListOf())
 
     private val base = mapOf("BTC/USDT" to 95000.0, "ETH/USDT" to 3400.0, "SOL/USDT" to 180.0)
@@ -23,7 +30,14 @@ class FakeBackend {
                 val path = request.path ?: ""
                 requests += path
                 if (!online) return MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START)
+                binanceError?.let { if (path.startsWith("/api/v3")) return MockResponse().setResponseCode(it) }
                 return when {
+                    path.startsWith("/api/v3/time") -> json("""{"serverTime":${serverClock()}}""")
+                    path.startsWith("/api/v3/klines") -> {
+                        val url = request.requestUrl!!
+                        json(klines(url.queryParameter("symbol")!!, url.queryParameter("interval")!!,
+                            url.queryParameter("startTime")?.toLong(), url.queryParameter("limit")!!.toInt()))
+                    }
                     path.startsWith("/api/v1/health") -> json(health())
                     path.startsWith("/api/v1/tickers") -> json(tickers())
                     path.startsWith("/api/v1/candles") -> {
@@ -39,6 +53,33 @@ class FakeBackend {
     }
 
     val host: String get() = server.hostName
+    val baseUrl: String get() = server.url("/").toString()
+
+    fun klineRequests(): List<String> = requests.filter { it.startsWith("/api/v3/klines") }
+
+    /** Deterministic price of a Binance symbol (e.g. "BTCUSDT") at time t. */
+    fun binancePrice(symbol: String, t: Long): Double {
+        val p0 = base.getValue(symbol.removeSuffix("USDT") + "/USDT")
+        val x = t / 60_000.0
+        return p0 * (1 + 0.03 * sin(x / 720.0) + 0.01 * sin(x / 97.0) + 0.004 * sin(x / 13.0))
+    }
+
+    /** Like Binance: rows from startTime (or the latest [limit]) up to and including the forming candle. */
+    private fun klines(symbol: String, interval: String, startTime: Long?, limit: Int): String {
+        val step = tfMs.getValue(interval)
+        val now = serverClock()
+        val formingOpen = now - now % step
+        var t = startTime?.let { it - it % step + if (it % step == 0L) 0L else step } ?: (formingOpen - step * (limit - 1))
+        val rows = mutableListOf<String>()
+        while (t <= formingOpen && rows.size < limit) {
+            val end = minOf(t + step, now)
+            val o = binancePrice(symbol, t); val c = binancePrice(symbol, end)
+            val h = maxOf(o, c) * 1.001; val l = minOf(o, c) * 0.999
+            rows += """[$t,"$o","$h","$l","$c","12.5",${t + step - 1},"0",10,"0","0","0"]"""
+            t += step
+        }
+        return "[" + rows.joinToString(",") + "]"
+    }
     val port: Int get() = server.port
 
     fun shutdown() = server.shutdown()

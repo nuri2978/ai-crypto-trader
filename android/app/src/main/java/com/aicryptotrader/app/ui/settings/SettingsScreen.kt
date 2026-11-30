@@ -40,6 +40,7 @@ import com.aicryptotrader.app.BuildConfig
 import com.aicryptotrader.app.R
 import com.aicryptotrader.app.data.settings.AppSettings
 import com.aicryptotrader.app.data.settings.BackendAddress
+import com.aicryptotrader.app.data.settings.DataSourceMode
 import com.aicryptotrader.app.data.settings.ThemeMode
 import com.aicryptotrader.app.ui.components.ChipRow
 import com.aicryptotrader.app.ui.components.SectionCard
@@ -62,7 +63,37 @@ fun SettingsScreen(viewModel: SettingsViewModel, contentPadding: PaddingValues) 
             .testTag("settings_screen"),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        val source = settings?.source ?: DataSourceMode.LOCAL
         SectionCard(Modifier.fillMaxWidth()) {
+            Text(stringResource(R.string.data_source), style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(8.dp))
+            val sources = listOf(DataSourceMode.LOCAL to R.string.source_local, DataSourceMode.REMOTE to R.string.source_remote)
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                sources.forEachIndexed { i, (mode, label) ->
+                    SegmentedButton(
+                        selected = source == mode,
+                        onClick = { viewModel.setSource(mode) },
+                        shape = SegmentedButtonDefaults.itemShape(i, sources.size),
+                        modifier = Modifier.testTag("source_${mode.name}"),
+                    ) { Text(stringResource(label)) }
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                stringResource(if (source == DataSourceMode.LOCAL) R.string.source_local_desc else R.string.source_remote_desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (source == DataSourceMode.LOCAL) {
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(onClick = viewModel::testConnection, enabled = form.test != TestResult.Running, modifier = Modifier.testTag("test_exchange_button")) {
+                    Text(stringResource(R.string.test_exchange))
+                }
+                TestResultView(form.test)
+            }
+        }
+
+        if (source == DataSourceMode.REMOTE) SectionCard(Modifier.fillMaxWidth()) {
             Text(stringResource(R.string.backend_connection), style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(8.dp))
             OutlinedTextField(
@@ -102,30 +133,7 @@ fun SettingsScreen(viewModel: SettingsViewModel, contentPadding: PaddingValues) 
                     Text(stringResource(R.string.save))
                 }
             }
-            when (val t = form.test) {
-                TestResult.Idle -> Unit
-                TestResult.Running -> Row(verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                    Spacer(Modifier.width(8.dp))
-                    Text(stringResource(R.string.testing))
-                }
-                is TestResult.Success -> Text(
-                    stringResource(
-                        R.string.test_ok, t.info.latencyMs, t.info.version,
-                        if (t.info.databaseOk) "OK" else stringResource(R.string.error_short),
-                        t.info.exchange, t.info.symbols.joinToString(", "),
-                    ),
-                    color = colors.up,
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.testTag("test_result_ok"),
-                )
-                is TestResult.Failure -> Text(
-                    stringResource(R.string.test_failed, errorText(t.error)),
-                    color = colors.down,
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.testTag("test_result_fail"),
-                )
-            }
+            TestResultView(form.test)
             if (form.saved) Text(stringResource(R.string.saved), color = colors.neutral, style = MaterialTheme.typography.bodySmall)
         }
 
@@ -164,5 +172,35 @@ fun SettingsScreen(viewModel: SettingsViewModel, contentPadding: PaddingValues) 
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             Text(stringResource(R.string.about_text), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+    }
+}
+
+@Composable
+private fun TestResultView(test: TestResult) {
+    val colors = TradingTheme.colors
+    when (test) {
+        TestResult.Idle -> Unit
+        TestResult.Running -> Row(verticalAlignment = Alignment.CenterVertically) {
+            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+            Spacer(Modifier.width(8.dp))
+            Text(stringResource(R.string.testing))
+        }
+        is TestResult.Success -> Text(
+            if (test.info.version == "on-device") stringResource(R.string.test_exchange_ok, test.info.latencyMs, test.info.exchange)
+            else stringResource(
+                R.string.test_ok, test.info.latencyMs, test.info.version,
+                if (test.info.databaseOk) "OK" else stringResource(R.string.error_short),
+                test.info.exchange, test.info.symbols.joinToString(", "),
+            ),
+            color = colors.up,
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.testTag("test_result_ok"),
+        )
+        is TestResult.Failure -> Text(
+            stringResource(R.string.test_failed, errorText(test.error)),
+            color = colors.down,
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.testTag("test_result_fail"),
+        )
     }
 }
