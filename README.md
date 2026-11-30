@@ -2,7 +2,7 @@
 
 V1.0 yalnızca **piyasa verilerini izler**.
 
-**Tek uygulama (varsayılan):** Market Data Engine telefonun içinde çalışır. Kapanmış mumlar doğrudan Binance'in herkese açık piyasa verisi API'sinden (`data-api.binance.vision`, yedek olarak `api*.binance.com`) indirilir ve telefondaki Room/SQLite veritabanında saklanır. Bilgisayar, Python veya PostgreSQL gerekmez; yalnızca internet bağlantısı yeterlidir. Python backend'i isteğe bağlı **Harici backend** modu için repoda durur (Ayarlar → Veri kaynağı). Gerçek para ile işlem yapmaz, otomatik alım/satım yapmaz, borsa API anahtarı/secret saklamaz.
+**Tek uygulama (varsayılan):** Market Data Engine telefonun içinde çalışır. Kapanmış mumlar API anahtarı gerektirmeyen herkese açık borsa API'lerinden (OKX, Bybit, KuCoin, Gate.io, Binance — Ayarlar'dan seçilebilir, "Otomatik" modda bu sırayla denenir) indirilir ve telefondaki Room/SQLite veritabanında saklanır. Bilgisayar, Python veya PostgreSQL gerekmez; yalnızca internet bağlantısı yeterlidir. Python backend'i isteğe bağlı **Harici backend** modu için repoda durur (Ayarlar → Veri kaynağı). Gerçek para ile işlem yapmaz, otomatik alım/satım yapmaz, borsa API anahtarı/secret saklamaz.
 
 ```
 ai-crypto-trader/
@@ -77,7 +77,7 @@ Binance verileri herkese açık uç noktalardan alınır; API anahtarı gerekmez
 
 ### Veri kaynağı
 
-- **Telefonda (varsayılan):** kurulumdan sonra hiçbir ayar gerekmez. Ayarlar → "Binance bağlantısını test et" ile erişimi kontrol edebilirsiniz. İlk açılışta her parite için son 24 saatin 1 dakikalık mumları (1440 adet) ve açılan grafik için geçmiş mumlar indirilir; sonraki yenilemelerde yalnızca yeni kapanan mumlar çekilir. Uygulama ön plandayken çalışır; arka planda veri indirmez.
+- **Telefonda (varsayılan):** kurulumdan sonra hiçbir ayar gerekmez. Ayarlar → Veri kaynağı → Borsa ile borsa seçilebilir; "Borsa bağlantısını test et" erişimi kontrol eder. Her borsanın verisi ayrı saklanır, seriler karışmaz. İlk açılışta her parite için son 24 saatin 1 dakikalık mumları (1440 adet) ve açılan grafik için geçmiş mumlar indirilir; sonraki yenilemelerde yalnızca yeni kapanan mumlar çekilir. Uygulama ön plandayken çalışır; arka planda veri indirmez.
 - **Harici backend:** aşağıdaki adımlar.
 
 ### Harici backend bağlantısı
