@@ -204,8 +204,13 @@ class PortfolioAndSignalsTest {
         assertEquals(2, reasons.size)
     }
 
-    @Test fun backgroundWorkerRuns() = runBlocking {
-        val worker = TestListenableWorkerBuilder<SignalWorker>(ApplicationProvider.getApplicationContext<Context>()).build()
-        assertTrue(worker.doWork() is ListenableWorker.Result.Success)
+    @Test fun backgroundWorkerRunsSignalsOrdersAndSnapshot() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<com.aicryptotrader.app.AiCryptoApp>()
+        app.container.exchangeBaseUrlOverride = fake.baseUrl // never touch real exchanges in unit tests
+        app.container.settingsRepository.setExchange(Exchange.GATE)
+        val worker = TestListenableWorkerBuilder<SignalWorker>(app).build()
+        val result = kotlinx.coroutines.withTimeout(120_000) { worker.doWork() }
+        assertTrue(result is ListenableWorker.Result.Success)
+        assertTrue(app.container.database.orderDao().lastSnapshotTime() != null)
     }
 }

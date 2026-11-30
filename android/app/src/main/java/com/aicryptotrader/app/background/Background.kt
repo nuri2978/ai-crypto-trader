@@ -20,6 +20,7 @@ import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import kotlinx.coroutines.withTimeout
 import com.aicryptotrader.app.AiCryptoApp
 import com.aicryptotrader.app.MainActivity
 import com.aicryptotrader.app.R
@@ -36,7 +37,18 @@ class SignalWorker(context: Context, params: WorkerParameters) : CoroutineWorker
     override suspend fun doWork(): Result {
         val container = (applicationContext as AiCryptoApp).container
         return try {
-            container.signalRepository.checkAll()
+            // WorkManager stops a worker after 10 minutes; finish (or give up) well before that.
+            withTimeout(8 * 60_000L) { checkEverything(container) }
+            Result.success()
+        } catch (e: Exception) {
+            Log.w(TAG, "signal check failed: ${e.javaClass.simpleName}")
+            if (runAttemptCount < 3) Result.retry() else Result.failure()
+        }
+    }
+
+    private suspend fun checkEverything(container: com.aicryptotrader.app.AppContainer) {
+        container.signalRepository.checkAll()
+        run {
             // Stop-loss / take-profit / limit orders and the equity curve also need fresh prices.
             val prices = container.marketRepository.loadTickers().takeIf { it.error == null }?.data?.tickers
                 ?.associate { it.symbol to it.lastPrice }.orEmpty()
@@ -44,10 +56,6 @@ class SignalWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                 container.orderRepository.evaluate(prices)
                 container.portfolioRepository.snapshot(prices)
             }
-            Result.success()
-        } catch (e: Exception) {
-            Log.w(TAG, "signal check failed: ${e.javaClass.simpleName}")
-            if (runAttemptCount < 3) Result.retry() else Result.failure()
         }
     }
 
