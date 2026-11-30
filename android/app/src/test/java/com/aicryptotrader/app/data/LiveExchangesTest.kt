@@ -13,6 +13,7 @@ import com.aicryptotrader.app.data.engine.LocalMarketEngine
 import com.aicryptotrader.app.data.engine.OkxProvider
 import com.aicryptotrader.app.data.local.AppDatabase
 import com.aicryptotrader.app.data.remote.MarketApiFactory
+import com.aicryptotrader.app.domain.ml.Trainer
 import com.aicryptotrader.app.domain.model.Timeframe
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertTrue
@@ -28,6 +29,33 @@ import kotlin.math.abs
  */
 @RunWith(AndroidJUnit4::class)
 class LiveExchangesTest {
+    /** Trains the real model on 2 years of real BTC/ETH/SOL 1h candles and reports its honest test-period results. */
+    @Test fun realTraining() = runBlocking {
+        assumeTrue(System.getenv("LIVE_EXCHANGES") == "1")
+        val db = AppDatabase.build(ApplicationProvider.getApplicationContext<Context>(), inMemory = true)
+        val http = HttpJson(MarketApiFactory.defaultClient())
+        val engine = LocalMarketEngine(db.engineCandleDao(), listOf(GateProvider(http), BinanceProvider(http), KucoinProvider(http), OkxProvider(http)), { null })
+        val report = StringBuilder()
+        for (symbol in LocalMarketEngine.DEFAULT_SYMBOLS) {
+            val t0 = System.nanoTime()
+            val (ex, candles) = engine.history(symbol, Timeframe.H1, 730)
+            val r = Trainer.train(symbol, ex.displayName, "1h", candles, System.currentTimeMillis())
+            val b = r.backtest
+            report.append(
+                "$symbol via ${ex.displayName}: ${candles.size} candles, train ${r.trainRows} / test ${r.testRows}, " +
+                    "acc ${"%.1f".format(r.testAccuracyPct)}% vs baseline ${"%.1f".format(r.baselineAccuracyPct)}%, AUC ${"%.3f".format(r.testAuc)}, " +
+                    "strategy ${"%.1f".format(b.strategyReturnPct)}% vs buy&hold ${"%.1f".format(b.buyHoldReturnPct)}%, trades ${b.trades}, " +
+                    "win ${"%.0f".format(b.winRatePct)}%, maxDD ${"%.1f".format(b.maxDrawdownPct)}%, " +
+                    "thresholds ${"%.3f".format(r.sellThreshold)}/${"%.3f".format(r.buyThreshold)}, ${(System.nanoTime() - t0) / 1_000_000} ms\n",
+            )
+            assertTrue(candles.size > 17_000)
+        }
+        File("build").mkdirs()
+        File("build/live-training.txt").writeText(report.toString())
+        println(report)
+        db.close()
+    }
+
     @Test fun realPublicApis() = runBlocking {
         assumeTrue(System.getenv("LIVE_EXCHANGES") == "1")
         val db = AppDatabase.build(ApplicationProvider.getApplicationContext<Context>(), inMemory = true)

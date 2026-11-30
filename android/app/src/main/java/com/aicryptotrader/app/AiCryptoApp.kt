@@ -4,7 +4,19 @@ import android.app.Application
 import android.content.Context
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.preferencesDataStoreFile
+import com.aicryptotrader.app.background.AndroidSignalNotifier
+import com.aicryptotrader.app.background.SignalWorker
 import com.aicryptotrader.app.data.MarketRepository
+import com.aicryptotrader.app.data.PortfolioRepository
+import com.aicryptotrader.app.data.SignalEvent
+import com.aicryptotrader.app.data.SignalNotifier
+import com.aicryptotrader.app.data.SignalRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import com.aicryptotrader.app.data.engine.BinanceProvider
 import com.aicryptotrader.app.data.engine.BybitProvider
 import com.aicryptotrader.app.data.engine.GateProvider
@@ -41,6 +53,13 @@ class AppContainer(context: Context, inMemoryDb: Boolean = false) {
     )
     val engine = LocalMarketEngine(database.engineCandleDao(), providers, { settingsRepository.current().exchange })
     val marketRepository = MarketRepository(settingsRepository, apiFactory, database, engine)
+    val portfolioRepository = PortfolioRepository(database)
+    /** Replaceable in tests to capture notifications. */
+    @Volatile var notifier: SignalNotifier = AndroidSignalNotifier(context)
+    val signalRepository = SignalRepository(
+        database, engine, settingsRepository, portfolioRepository,
+        object : SignalNotifier { override fun notify(event: SignalEvent, silent: Boolean) = notifier.notify(event, silent) },
+    )
 }
 
 class AiCryptoApp : Application() {
@@ -50,5 +69,13 @@ class AiCryptoApp : Application() {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
+        // Keep the background signal check in sync with the setting.
+        appScope.launch {
+            container.settingsRepository.settings.map { it.backgroundEnabled }.distinctUntilChanged().collect { enabled ->
+                SignalWorker.schedule(this@AiCryptoApp, enabled)
+            }
+        }
     }
+
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 }

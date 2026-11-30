@@ -138,6 +138,34 @@ class LocalMarketEngine(
         if (batch.candles.none(::isValid)) throw InvalidResponseException("no candles")
     }
 
+    /**
+     * Downloads [days] of closed candles for model training (not stored: training data can be
+     * far larger than the cache). Uses the same exchange-selection/failover as everything else.
+     * Returns the exchange that served the data and the candles in ascending order.
+     */
+    suspend fun history(
+        symbol: String,
+        tf: Timeframe,
+        days: Int,
+        onProgress: (Float) -> Unit = {},
+    ): Pair<Exchange, List<Candle>> = withExchange { p ->
+        val step = tf.millis
+        val now = serverNow(p.exchange)
+        val lastClosedOpen = now - now % step - step
+        val start = lastClosedOpen - (days * 86_400_000L / step - 1) * step
+        val out = ArrayList<Candle>()
+        var since = start
+        while (since <= lastClosedOpen) {
+            val to = minOf(since + (p.maxPerRequest - 1) * step, lastClosedOpen)
+            val batch = p.fetchWindow(symbol, tf, since, to)
+            val serverTime = batch.serverTimeMs ?: now
+            out += batch.candles.filter { it.time in since..to && it.time % step == 0L && it.time + step <= serverTime && isValid(it) }
+            since = to + step
+            onProgress(((since - start).toFloat() / (lastClosedOpen - start + step)).coerceIn(0f, 1f))
+        }
+        p.exchange to out.distinctBy { it.time }.sortedBy { it.time }
+    }
+
     /** Checks that an exchange answers; returns the one that did. */
     suspend fun ping(): Exchange = withExchange { p -> probe(p); p.exchange }
 

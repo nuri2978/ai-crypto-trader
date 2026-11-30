@@ -66,7 +66,7 @@ jobs:
           set +e
           LIVE_EXCHANGES=1 ./gradlew --no-daemon testDebugUnitTest --tests '*LiveExchangesTest*'
           rc=$?
-          cat app/build/live-exchanges.txt || true
+          cat app/build/live-exchanges.txt app/build/live-training.txt || true
           exit $rc
 
       - uses: actions/upload-artifact@v4

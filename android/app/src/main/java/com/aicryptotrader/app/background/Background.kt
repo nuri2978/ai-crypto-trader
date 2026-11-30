@@ -1,0 +1,125 @@
+package com.aicryptotrader.app.background
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.util.Log
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import com.aicryptotrader.app.AiCryptoApp
+import com.aicryptotrader.app.MainActivity
+import com.aicryptotrader.app.R
+import com.aicryptotrader.app.data.PortfolioRepository
+import com.aicryptotrader.app.data.SignalEvent
+import com.aicryptotrader.app.data.SignalNotifier
+import com.aicryptotrader.app.domain.ml.Signal
+import com.aicryptotrader.app.ui.format.Fmt
+import java.util.concurrent.TimeUnit
+
+/** Periodic background check: new closed candle → model → BUY/SELL notification. */
+class SignalWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        val container = (applicationContext as AiCryptoApp).container
+        return try {
+            container.signalRepository.checkAll()
+            Result.success()
+        } catch (e: Exception) {
+            Log.w(TAG, "signal check failed: ${e.javaClass.simpleName}")
+            if (runAttemptCount < 3) Result.retry() else Result.failure()
+        }
+    }
+
+    companion object {
+        private const val TAG = "SignalWorker"
+        private const val WORK = "signal-check"
+
+        /** 15 minutes is the shortest interval Android allows for periodic background work. */
+        fun schedule(context: Context, enabled: Boolean) {
+            try {
+                val wm = WorkManager.getInstance(context)
+                if (!enabled) {
+                    wm.cancelUniqueWork(WORK)
+                    return
+                }
+                val req = PeriodicWorkRequestBuilder<SignalWorker>(15, TimeUnit.MINUTES)
+                    .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                    .build()
+                wm.enqueueUniquePeriodicWork(WORK, ExistingPeriodicWorkPolicy.UPDATE, req)
+            } catch (e: IllegalStateException) {
+                Log.w(TAG, "WorkManager unavailable: ${e.message}")
+            }
+        }
+    }
+}
+
+/** Android notifications with a normal and a silent channel. */
+class AndroidSignalNotifier(private val context: Context) : SignalNotifier {
+
+    init {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val nm = context.getSystemService(NotificationManager::class.java)
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL, context.getString(R.string.channel_signals), NotificationManager.IMPORTANCE_HIGH)
+                    .apply { description = context.getString(R.string.channel_signals_desc) },
+            )
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL_SILENT, context.getString(R.string.channel_signals_silent), NotificationManager.IMPORTANCE_LOW)
+                    .apply { setSound(null, null); enableVibration(false); description = context.getString(R.string.channel_signals_desc) },
+            )
+        }
+    }
+
+    @SuppressLint("MissingPermission") // checked at the top of the method
+    override fun notify(event: SignalEvent, silent: Boolean) {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) return
+        val buy = event.signal == Signal.BUY
+        val title = context.getString(if (buy) R.string.notif_buy_title else R.string.notif_sell_title, event.symbol)
+        var text = context.getString(R.string.notif_text, Fmt.usd(event.price), Fmt.number(event.probability * 100, 0))
+        when (val r = event.autoTrade) {
+            is PortfolioRepository.OrderResult.Filled ->
+                text += " " + context.getString(
+                    if (r.trade.side == "BUY") R.string.notif_auto_bought else R.string.notif_auto_sold,
+                    Fmt.number(r.trade.quantity * r.trade.price + if (r.trade.side == "BUY") r.trade.fee else -r.trade.fee),
+                )
+            else -> Unit
+        }
+        val open = PendingIntent.getActivity(
+            context, 0,
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val n = NotificationCompat.Builder(context, if (silent) CHANNEL_SILENT else CHANNEL)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text + "\n" + context.getString(R.string.notif_disclaimer)))
+            .setColor(ContextCompat.getColor(context, if (buy) R.color.ic_green else R.color.ic_red))
+            .setPriority(if (silent) NotificationCompat.PRIORITY_LOW else NotificationCompat.PRIORITY_HIGH)
+            .setSilent(silent)
+            .setAutoCancel(true)
+            .setContentIntent(open)
+            .build()
+        NotificationManagerCompat.from(context).notify(event.symbol.hashCode(), n)
+    }
+
+    companion object {
+        const val CHANNEL = "signals"
+        const val CHANNEL_SILENT = "signals_silent"
+    }
+}

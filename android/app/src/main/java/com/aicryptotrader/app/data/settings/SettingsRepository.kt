@@ -4,7 +4,9 @@ import android.os.Build
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.aicryptotrader.app.data.engine.Exchange
 import kotlinx.coroutines.flow.Flow
@@ -13,6 +15,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 enum class ThemeMode { DARK, LIGHT, SYSTEM }
+
+/** How signal notifications are delivered. */
+enum class NotifyMode { ON, SILENT, OFF }
 
 /** Where market data comes from. */
 enum class DataSourceMode {
@@ -30,7 +35,17 @@ data class AppSettings(
     val source: DataSourceMode = DataSourceMode.LOCAL,
     /** null = automatic exchange selection. */
     val exchange: Exchange? = null,
+    val backgroundEnabled: Boolean = true,
+    val notifyMode: NotifyMode = NotifyMode.ON,
+    /** Notifications muted until this time (ms); Long.MAX_VALUE = indefinitely; 0 = not muted. */
+    val snoozeUntil: Long = 0L,
+    val autoTrade: Boolean = false,
+    /** Share of free virtual cash that an automatic BUY spends (%). */
+    val autoTradePct: Int = 25,
+    val trainingMonths: Int = 24,
 ) {
+    fun notificationsMuted(now: Long) = notifyMode == NotifyMode.OFF || snoozeUntil > now
+
     val baseUrl: String get() = BackendAddress.baseUrl(host, port)
 
     companion object {
@@ -71,6 +86,12 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
         val THEME = stringPreferencesKey("theme")
         val SOURCE = stringPreferencesKey("source")
         val EXCHANGE = stringPreferencesKey("exchange")
+        val BACKGROUND = booleanPreferencesKey("background")
+        val NOTIFY = stringPreferencesKey("notify_mode")
+        val SNOOZE = longPreferencesKey("snooze_until")
+        val AUTO_TRADE = booleanPreferencesKey("auto_trade")
+        val AUTO_PCT = intPreferencesKey("auto_trade_pct")
+        val TRAIN_MONTHS = intPreferencesKey("training_months")
     }
 
     private val defaultHost: String = if (isEmulator()) AppSettings.EMULATOR_HOST else AppSettings.DEFAULT_LAN_HOST
@@ -83,6 +104,12 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
             theme = p[Keys.THEME]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() } ?: ThemeMode.DARK,
             source = p[Keys.SOURCE]?.let { runCatching { DataSourceMode.valueOf(it) }.getOrNull() } ?: DataSourceMode.LOCAL,
             exchange = p[Keys.EXCHANGE]?.let { runCatching { Exchange.valueOf(it) }.getOrNull() },
+            backgroundEnabled = p[Keys.BACKGROUND] ?: true,
+            notifyMode = p[Keys.NOTIFY]?.let { runCatching { NotifyMode.valueOf(it) }.getOrNull() } ?: NotifyMode.ON,
+            snoozeUntil = p[Keys.SNOOZE] ?: 0L,
+            autoTrade = p[Keys.AUTO_TRADE] ?: false,
+            autoTradePct = p[Keys.AUTO_PCT] ?: 25,
+            trainingMonths = p[Keys.TRAIN_MONTHS] ?: 24,
         )
     }.distinctUntilChanged()
 
@@ -99,6 +126,14 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
     suspend fun setRefreshSeconds(sec: Int) {
         dataStore.edit { it[Keys.REFRESH] = sec.coerceIn(5, 300) }
     }
+
+    suspend fun setBackground(enabled: Boolean) { dataStore.edit { it[Keys.BACKGROUND] = enabled } }
+    suspend fun setNotifyMode(mode: NotifyMode) { dataStore.edit { it[Keys.NOTIFY] = mode.name } }
+    suspend fun setSnoozeUntil(ms: Long) { dataStore.edit { it[Keys.SNOOZE] = ms } }
+    suspend fun setAutoTrade(enabled: Boolean, pct: Int) {
+        dataStore.edit { it[Keys.AUTO_TRADE] = enabled; it[Keys.AUTO_PCT] = pct.coerceIn(5, 100) }
+    }
+    suspend fun setTrainingMonths(months: Int) { dataStore.edit { it[Keys.TRAIN_MONTHS] = months.coerceIn(3, 36) } }
 
     /** null = automatic. */
     suspend fun setExchange(exchange: Exchange?) {

@@ -268,6 +268,61 @@ class AppUiTest {
         waitTag("host_field")
     }
 
+    @Test fun aiSignalsTrainOnHistoryAndShowSignal() {
+        runBlocking {
+            val s = ApplicationProvider.getApplicationContext<AiCryptoApp>().container.settingsRepository
+            s.setSource(DataSourceMode.LOCAL)
+            s.setExchange(com.aicryptotrader.app.data.engine.Exchange.GATE)
+            s.setTrainingMonths(6)
+        }
+        launch()
+        compose.onNodeWithTag("nav_signals").performClick()
+        waitTag("signal_card_BTC")
+        compose.onNodeWithTag("train_BTC").performScrollTo().performClick()
+        waitOrDump("model trained", timeoutMs = 90_000, maxAppDelayMs = 20_000) {
+            compose.onAllNodes(hasTestTag("model_verdict_BTC")).fetchSemanticsNodes().isNotEmpty()
+        }
+        waitOrDump("signal evaluated", timeoutMs = 60_000, maxAppDelayMs = 20_000) {
+            compose.onAllNodes(hasTestTag("signal_badge_BTC")).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag("signal_badge_BTC").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun virtualPortfolioBuyAndSell() {
+        launch()
+        compose.onNodeWithTag("nav_portfolio").performClick()
+        waitTag("portfolio_summary")
+        waitText("$95.000,00")
+        compose.onNodeWithTag("amount_field").performScrollTo().performTextReplacement("1000")
+        compose.onNodeWithTag("buy_button").performScrollTo().performClick()
+        waitTag("order_done")
+        waitTag("position_BTC")
+        compose.onNodeWithTag("sell_100").performScrollTo().performClick()
+        compose.waitUntil(15_000) { compose.onAllNodes(hasTestTag("position_BTC")).fetchSemanticsNodes().isEmpty() }
+        compose.onNodeWithTag("amount_field").performScrollTo().performTextReplacement("999999")
+        compose.onNodeWithTag("buy_button").performScrollTo().performClick()
+        waitTag("order_rejected")
+        compose.onNodeWithTag("reset_button").performScrollTo().performClick()
+        compose.onNodeWithTag("reset_balance_field").performTextReplacement("5000")
+        compose.onNodeWithTag("reset_confirm").performClick()
+        waitText("5.000,00 USDT")
+    }
+
+    @Test fun notificationsCanBeSilencedAndSnoozed() {
+        launch()
+        compose.onNodeWithTag("nav_settings").performClick()
+        waitTag("notification_settings")
+        compose.onNodeWithTag("notify_SILENT").performScrollTo().performClick()
+        compose.onNodeWithTag("snooze_8").performScrollTo().performClick()
+        waitTag("muted_status")
+        compose.onNodeWithTag("unsnooze").performScrollTo().performClick()
+        compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag("muted_status")).fetchSemanticsNodes().isEmpty() }
+        val s = runBlocking { ApplicationProvider.getApplicationContext<AiCryptoApp>().container.settingsRepository.current() }
+        assertTrue(s.notifyMode == com.aicryptotrader.app.data.settings.NotifyMode.SILENT && s.snoozeUntil == 0L)
+        compose.onNodeWithTag("background_switch").performScrollTo().performClick()
+        compose.waitUntil(10_000) { runBlocking { !ApplicationProvider.getApplicationContext<AiCryptoApp>().container.settingsRepository.current().backgroundEnabled } }
+    }
+
     @Config(qualifiers = "w320dp-h568dp")
     @Test fun smallPhone() = smokeAllScreens()
 

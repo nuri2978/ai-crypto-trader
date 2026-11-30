@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ShowChart
+import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.CenterAlignedTopAppBar
@@ -51,13 +53,19 @@ import com.aicryptotrader.app.ui.dashboard.DashboardViewModel
 import com.aicryptotrader.app.ui.dashboard.coinName
 import com.aicryptotrader.app.ui.detail.CoinDetailScreen
 import com.aicryptotrader.app.ui.detail.CoinDetailViewModel
+import com.aicryptotrader.app.ui.portfolio.PortfolioScreen
+import com.aicryptotrader.app.ui.portfolio.PortfolioViewModel
 import com.aicryptotrader.app.ui.settings.SettingsScreen
+import com.aicryptotrader.app.ui.signals.SignalsScreen
+import com.aicryptotrader.app.ui.signals.SignalsViewModel
 import com.aicryptotrader.app.ui.settings.SettingsViewModel
 
 object Routes {
     const val DASHBOARD = "dashboard"
     const val ANALYSIS = "analysis?symbol={symbol}"
     const val SETTINGS = "settings"
+    const val SIGNALS = "signals"
+    const val PORTFOLIO = "portfolio"
     const val DETAIL = "detail/{symbol}"
 
     /** "BTC/USDT" ⇄ "BTC-USDT" so the symbol is safe inside a route. */
@@ -73,6 +81,8 @@ private data class TopLevel(val route: String, val navRoute: String, val label: 
 private val topLevels = listOf(
     TopLevel(Routes.DASHBOARD, Routes.DASHBOARD, R.string.nav_dashboard, Icons.Filled.Dashboard, "nav_dashboard"),
     TopLevel(Routes.ANALYSIS, "analysis", R.string.nav_analysis, Icons.AutoMirrored.Filled.ShowChart, "nav_analysis"),
+    TopLevel(Routes.SIGNALS, Routes.SIGNALS, R.string.nav_signals, Icons.Filled.AutoAwesome, "nav_signals"),
+    TopLevel(Routes.PORTFOLIO, Routes.PORTFOLIO, R.string.nav_portfolio, Icons.Filled.AccountBalanceWallet, "nav_portfolio"),
     TopLevel(Routes.SETTINGS, Routes.SETTINGS, R.string.nav_settings, Icons.Filled.Settings, "nav_settings"),
 )
 
@@ -118,6 +128,8 @@ fun AppRoot(container: AppContainer, nav: NavHostController = rememberNavControl
                                 } ?: ""
                                 Routes.ANALYSIS -> stringResource(R.string.nav_analysis)
                                 Routes.SETTINGS -> stringResource(R.string.nav_settings)
+                                Routes.SIGNALS -> stringResource(R.string.signals_title)
+                                Routes.PORTFOLIO -> stringResource(R.string.virtual_portfolio)
                                 else -> stringResource(R.string.app_name)
                             }
                             Text(title, style = MaterialTheme.typography.titleMedium)
@@ -140,7 +152,8 @@ fun AppRoot(container: AppContainer, nav: NavHostController = rememberNavControl
                                     selected = route == t.route,
                                     onClick = { navigateTop(t) },
                                     icon = { Icon(t.icon, contentDescription = null) },
-                                    label = { Text(stringResource(t.label)) },
+                                    label = { Text(stringResource(t.label), maxLines = 1) },
+                                    alwaysShowLabel = false,
                                     modifier = Modifier.testTag(t.tag),
                                 )
                             }
@@ -184,6 +197,18 @@ private fun AppNavHost(c: AppContainer, nav: NavHostController, padding: Padding
                 initializer { AnalysisViewModel(symbol, c.marketRepository, c.settingsRepository) }
             })
             AnalysisScreen(vm, contentPadding = padding)
+        }
+        composable(Routes.SIGNALS) {
+            val vm: SignalsViewModel = viewModel(factory = viewModelFactory {
+                initializer { SignalsViewModel(c.signalRepository, c.settingsRepository) }
+            })
+            SignalsScreen(vm, contentPadding = padding)
+        }
+        composable(Routes.PORTFOLIO) {
+            val vm: PortfolioViewModel = viewModel(factory = viewModelFactory {
+                initializer { PortfolioViewModel(c.portfolioRepository, c.marketRepository, c.settingsRepository) }
+            })
+            PortfolioScreen(vm, contentPadding = padding)
         }
         composable(Routes.SETTINGS) {
             val vm: SettingsViewModel = viewModel(factory = viewModelFactory {

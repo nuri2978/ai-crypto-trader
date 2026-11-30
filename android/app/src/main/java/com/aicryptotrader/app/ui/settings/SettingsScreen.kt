@@ -1,5 +1,10 @@
 package com.aicryptotrader.app.ui.settings
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -28,6 +33,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.material3.Switch
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
+import com.aicryptotrader.app.data.settings.NotifyMode
+import com.aicryptotrader.app.ui.format.Fmt
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -154,6 +167,8 @@ fun SettingsScreen(viewModel: SettingsViewModel, contentPadding: PaddingValues) 
             if (form.saved) Text(stringResource(R.string.saved), color = colors.neutral, style = MaterialTheme.typography.bodySmall)
         }
 
+        NotificationSettingsCard(settings, viewModel)
+
         SectionCard(Modifier.fillMaxWidth()) {
             Text(stringResource(R.string.auto_refresh), style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(8.dp))
@@ -219,5 +234,78 @@ private fun TestResultView(test: TestResult) {
             style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.testTag("test_result_fail"),
         )
+    }
+}
+
+@Composable
+private fun NotificationSettingsCard(settings: AppSettings?, viewModel: SettingsViewModel) {
+    val context = LocalContext.current
+    val colors = TradingTheme.colors
+    var permissionGranted by remember {
+        mutableStateOf(
+            Build.VERSION.SDK_INT < 33 ||
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED,
+        )
+    }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { permissionGranted = it }
+
+    SectionCard(Modifier.fillMaxWidth().testTag("notification_settings")) {
+        Text(stringResource(R.string.bg_and_notifications), style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(6.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(R.string.background_check), style = MaterialTheme.typography.bodyMedium)
+                Text(stringResource(R.string.background_check_desc), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Switch(
+                checked = settings?.backgroundEnabled ?: true,
+                onCheckedChange = viewModel::setBackground,
+                modifier = Modifier.testTag("background_switch"),
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        Text(stringResource(R.string.notifications), style = MaterialTheme.typography.labelLarge)
+        val modes = listOf(NotifyMode.ON to R.string.notify_on, NotifyMode.SILENT to R.string.notify_silent, NotifyMode.OFF to R.string.notify_off)
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+            modes.forEachIndexed { i, (mode, label) ->
+                SegmentedButton(
+                    selected = (settings?.notifyMode ?: NotifyMode.ON) == mode,
+                    onClick = {
+                        viewModel.setNotifyMode(mode)
+                        if (mode != NotifyMode.OFF && !permissionGranted && Build.VERSION.SDK_INT >= 33) {
+                            launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                    },
+                    shape = SegmentedButtonDefaults.itemShape(i, modes.size),
+                    modifier = Modifier.testTag("notify_${mode.name}"),
+                ) { Text(stringResource(label)) }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(stringResource(R.string.mute_for), style = MaterialTheme.typography.labelLarge)
+        val snooze = settings?.snoozeUntil ?: 0L
+        val now = System.currentTimeMillis()
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            OutlinedButton(onClick = { viewModel.snooze(1) }, modifier = Modifier.testTag("snooze_1")) { Text(stringResource(R.string.mute_1h)) }
+            OutlinedButton(onClick = { viewModel.snooze(8) }, modifier = Modifier.testTag("snooze_8")) { Text(stringResource(R.string.mute_8h)) }
+            OutlinedButton(onClick = { viewModel.snooze(null) }, modifier = Modifier.testTag("snooze_forever")) { Text(stringResource(R.string.mute_forever)) }
+        }
+        if (snooze > now) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    if (snooze == Long.MAX_VALUE) stringResource(R.string.muted_forever) else stringResource(R.string.muted_until, Fmt.dateTime(snooze)),
+                    color = colors.warning, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f).testTag("muted_status"),
+                )
+                TextButton(onClick = viewModel::unsnooze, modifier = Modifier.testTag("unsnooze")) { Text(stringResource(R.string.unmute)) }
+            }
+        }
+        if (!permissionGranted && settings?.notifyMode != NotifyMode.OFF) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.notif_permission_missing), color = colors.down, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                TextButton(onClick = { if (Build.VERSION.SDK_INT >= 33) launcher.launch(Manifest.permission.POST_NOTIFICATIONS) }) {
+                    Text(stringResource(R.string.grant))
+                }
+            }
+        }
     }
 }

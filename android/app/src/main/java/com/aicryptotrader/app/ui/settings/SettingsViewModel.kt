@@ -8,6 +8,7 @@ import com.aicryptotrader.app.data.engine.Exchange
 import com.aicryptotrader.app.data.settings.AppSettings
 import com.aicryptotrader.app.data.settings.BackendAddress
 import com.aicryptotrader.app.data.settings.DataSourceMode
+import com.aicryptotrader.app.data.settings.NotifyMode
 import com.aicryptotrader.app.data.settings.SettingsRepository
 import com.aicryptotrader.app.data.settings.ThemeMode
 import com.aicryptotrader.app.domain.model.AppError
@@ -91,6 +92,14 @@ class SettingsViewModel(
     }
 
     fun setRefresh(sec: Int) = viewModelScope.launch { settingsRepo.setRefreshSeconds(sec) }
+    fun setBackground(enabled: Boolean) = viewModelScope.launch { settingsRepo.setBackground(enabled) }
+    fun setNotifyMode(mode: NotifyMode) = viewModelScope.launch { settingsRepo.setNotifyMode(mode) }
+    /** hours = null → until turned back on. */
+    fun snooze(hours: Int?) = viewModelScope.launch {
+        settingsRepo.setSnoozeUntil(if (hours == null) Long.MAX_VALUE else System.currentTimeMillis() + hours * 3_600_000L)
+    }
+    fun unsnooze() = viewModelScope.launch { settingsRepo.setSnoozeUntil(0L) }
+
     fun setExchange(exchange: Exchange?) = viewModelScope.launch {
         _form.update { it.copy(test = TestResult.Idle) }
         settingsRepo.setExchange(exchange)
