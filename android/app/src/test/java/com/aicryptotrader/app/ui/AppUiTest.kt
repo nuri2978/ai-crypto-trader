@@ -89,7 +89,10 @@ class AppUiTest {
         } catch (e: Throwable) {
             val texts = compose.onAllNodes(hasText("", substring = true), useUnmergedTree = true).fetchSemanticsNodes()
                 .flatMap { n -> n.config.getOrNull(SemanticsProperties.Text)?.map { t -> t.text }.orEmpty() }
-            throw AssertionError("Timeout waiting for $what\nrequests=${backend.requests.takeLast(25)}\nscreen=${texts.take(60)}", e)
+            val stacks = Thread.getAllStackTraces().entries
+                .filter { (_, st) -> st.any { it.className.contains("aicryptotrader") || it.className.contains("okhttp3") || it.className.contains("room") } }
+                .joinToString("\n") { (t, st) -> "THREAD ${t.name}: " + st.take(18).joinToString(" <- ") }
+            throw AssertionError("Timeout waiting for $what\nrequests=${backend.requests.takeLast(25)}\nscreen=${texts.take(60)}\n$stacks", e)
         }
     }
 
