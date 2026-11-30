@@ -23,6 +23,7 @@ import androidx.work.WorkerParameters
 import com.aicryptotrader.app.AiCryptoApp
 import com.aicryptotrader.app.MainActivity
 import com.aicryptotrader.app.R
+import com.aicryptotrader.app.data.OrderFill
 import com.aicryptotrader.app.data.PortfolioRepository
 import com.aicryptotrader.app.data.SignalEvent
 import com.aicryptotrader.app.data.SignalNotifier
@@ -36,6 +37,13 @@ class SignalWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         val container = (applicationContext as AiCryptoApp).container
         return try {
             container.signalRepository.checkAll()
+            // Stop-loss / take-profit / limit orders and the equity curve also need fresh prices.
+            val prices = container.marketRepository.loadTickers().takeIf { it.error == null }?.data?.tickers
+                ?.associate { it.symbol to it.lastPrice }.orEmpty()
+            if (prices.isNotEmpty()) {
+                container.orderRepository.evaluate(prices)
+                container.portfolioRepository.snapshot(prices)
+            }
             Result.success()
         } catch (e: Exception) {
             Log.w(TAG, "signal check failed: ${e.javaClass.simpleName}")
@@ -90,7 +98,8 @@ class AndroidSignalNotifier(private val context: Context) : SignalNotifier {
         ) return
         val buy = event.signal == Signal.BUY
         val title = context.getString(if (buy) R.string.notif_buy_title else R.string.notif_sell_title, event.symbol)
-        var text = context.getString(R.string.notif_text, Fmt.usd(event.price), Fmt.number(event.probability * 100, 0))
+        var text = context.getString(R.string.notif_text_strategy, Fmt.usd(event.price), event.strategy.title)
+        val why = event.reasons.take(3).joinToString("\n") { "• " + it.text }
         when (val r = event.autoTrade) {
             is PortfolioRepository.OrderResult.Filled ->
                 text += " " + context.getString(
@@ -108,7 +117,12 @@ class AndroidSignalNotifier(private val context: Context) : SignalNotifier {
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
             .setContentText(text)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(text + "\n" + context.getString(R.string.notif_disclaimer)))
+            .setStyle(
+                NotificationCompat.BigTextStyle().bigText(
+                    text + (if (why.isNotEmpty()) "\n" + context.getString(R.string.notif_why) + "\n" + why else "") +
+                        "\n" + context.getString(R.string.notif_disclaimer),
+                ),
+            )
             .setColor(ContextCompat.getColor(context, if (buy) R.color.ic_green else R.color.ic_red))
             .setPriority(if (silent) NotificationCompat.PRIORITY_LOW else NotificationCompat.PRIORITY_HIGH)
             .setSilent(silent)
@@ -117,6 +131,45 @@ class AndroidSignalNotifier(private val context: Context) : SignalNotifier {
             .build()
         NotificationManagerCompat.from(context).notify(event.symbol.hashCode(), n)
     }
+
+    @SuppressLint("MissingPermission") // checked at the top of the method
+    fun notifyOrders(fills: List<OrderFill>, silent: Boolean) {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) return
+        for (f in fills) {
+            val o = f.order
+            val typeLabel = context.getString(
+                when (o.type) {
+                    "LIMIT_BUY" -> R.string.order_limit_buy
+                    "LIMIT_SELL" -> R.string.order_limit_sell
+                    "STOP_LOSS" -> R.string.order_stop_loss
+                    else -> R.string.order_take_profit
+                },
+            )
+            val title = context.getString(R.string.notif_order_title, typeLabel, o.symbol)
+            val text = f.trade?.let { t ->
+                context.getString(R.string.notif_order_filled, Fmt.number(t.quantity, 6), Fmt.usd(t.price), Fmt.usd(o.triggerPrice)) +
+                    if (t.side == "SELL") " " + context.getString(R.string.notif_order_pnl, (if (t.realizedPnl >= 0) "+" else "") + Fmt.number(t.realizedPnl)) else ""
+            } ?: context.getString(R.string.notif_order_failed)
+            val n = NotificationCompat.Builder(context, if (silent) CHANNEL_SILENT else CHANNEL)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+                .setSilent(silent)
+                .setAutoCancel(true)
+                .setContentIntent(openApp())
+                .build()
+            NotificationManagerCompat.from(context).notify(("order" + o.id).hashCode(), n)
+        }
+    }
+
+    private fun openApp() = PendingIntent.getActivity(
+        context, 0,
+        Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
 
     companion object {
         const val CHANNEL = "signals"

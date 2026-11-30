@@ -7,6 +7,10 @@ import androidx.datastore.preferences.preferencesDataStoreFile
 import com.aicryptotrader.app.background.AndroidSignalNotifier
 import com.aicryptotrader.app.background.SignalWorker
 import com.aicryptotrader.app.data.MarketRepository
+import com.aicryptotrader.app.data.OrderFill
+import com.aicryptotrader.app.data.OrderFillListener
+import com.aicryptotrader.app.data.OrderRepository
+import com.aicryptotrader.app.data.settings.NotifyMode
 import com.aicryptotrader.app.data.PortfolioRepository
 import com.aicryptotrader.app.data.SignalEvent
 import com.aicryptotrader.app.data.SignalNotifier
@@ -56,9 +60,25 @@ class AppContainer(context: Context, inMemoryDb: Boolean = false) {
     val portfolioRepository = PortfolioRepository(database)
     /** Replaceable in tests to capture notifications. */
     @Volatile var notifier: SignalNotifier = AndroidSignalNotifier(context)
+    val orderRepository = OrderRepository(database, portfolioRepository).also { repo ->
+        portfolioRepository.afterBuy = { symbol -> repo.refreshPercentOrders(symbol) }
+        portfolioRepository.afterSell = { symbol -> repo.cancelOrphans(symbol) }
+        repo.listener = object : OrderFillListener {
+            override suspend fun onFills(fills: List<OrderFill>) {
+                val s = settingsRepository.current()
+                if (!s.notificationsMuted(System.currentTimeMillis())) {
+                    (notifier as? AndroidSignalNotifier)?.notifyOrders(fills, silent = s.notifyMode == NotifyMode.SILENT)
+                    orderFillsForTests?.invoke(fills)
+                }
+            }
+        }
+    }
+    /** Test hook: receives order fills that would be notified. */
+    @Volatile var orderFillsForTests: ((List<OrderFill>) -> Unit)? = null
     val signalRepository = SignalRepository(
         database, engine, settingsRepository, portfolioRepository,
         object : SignalNotifier { override fun notify(event: SignalEvent, silent: Boolean) = notifier.notify(event, silent) },
+        orders = orderRepository,
     )
 }
 
@@ -69,6 +89,17 @@ class AiCryptoApp : Application() {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
+        // Whenever any screen loads fresh prices: trigger virtual orders, extend the equity curve.
+        appScope.launch {
+            container.marketRepository.latestPrices.collect { prices ->
+                if (prices.isNotEmpty()) {
+                    runCatching {
+                        container.orderRepository.evaluate(prices)
+                        container.portfolioRepository.snapshot(prices)
+                    }
+                }
+            }
+        }
         // Keep the background signal check in sync with the setting.
         appScope.launch {
             container.settingsRepository.settings.map { it.backgroundEnabled }.distinctUntilChanged().collect { enabled ->

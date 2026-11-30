@@ -43,7 +43,13 @@ data class AppSettings(
     /** Share of free virtual cash that an automatic BUY spends (%). */
     val autoTradePct: Int = 25,
     val trainingMonths: Int = 24,
+    /** Per symbol: take-profit / stop-loss in net % applied after every bot (auto) buy. */
+    val exits: Map<String, ExitPref> = emptyMap(),
+    /** Per symbol: strategy the bot uses (StrategyId name); missing = the one chosen in training. */
+    val strategyOverrides: Map<String, String> = emptyMap(),
 ) {
+    fun exitFor(symbol: String) = exits[symbol] ?: ExitPref.DEFAULT
+
     fun notificationsMuted(now: Long) = notifyMode == NotifyMode.OFF || snoozeUntil > now
 
     val baseUrl: String get() = BackendAddress.baseUrl(host, port)
@@ -92,6 +98,8 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
         val AUTO_TRADE = booleanPreferencesKey("auto_trade")
         val AUTO_PCT = intPreferencesKey("auto_trade_pct")
         val TRAIN_MONTHS = intPreferencesKey("training_months")
+        val EXITS = stringPreferencesKey("exit_prefs")
+        val STRATEGIES = stringPreferencesKey("strategy_overrides")
     }
 
     private val defaultHost: String = if (isEmulator()) AppSettings.EMULATOR_HOST else AppSettings.DEFAULT_LAN_HOST
@@ -110,6 +118,10 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
             autoTrade = p[Keys.AUTO_TRADE] ?: false,
             autoTradePct = p[Keys.AUTO_PCT] ?: 25,
             trainingMonths = p[Keys.TRAIN_MONTHS] ?: 24,
+            exits = ExitPref.decode(p[Keys.EXITS]),
+            strategyOverrides = p[Keys.STRATEGIES].orEmpty().split(';').mapNotNull { e ->
+                e.split('=').takeIf { it.size == 2 }?.let { it[0] to it[1] }
+            }.toMap(),
         )
     }.distinctUntilChanged()
 
@@ -133,6 +145,19 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
     suspend fun setAutoTrade(enabled: Boolean, pct: Int) {
         dataStore.edit { it[Keys.AUTO_TRADE] = enabled; it[Keys.AUTO_PCT] = pct.coerceIn(5, 100) }
     }
+    suspend fun setExit(symbol: String, pref: ExitPref) {
+        dataStore.edit { p -> p[Keys.EXITS] = ExitPref.encode(ExitPref.decode(p[Keys.EXITS]) + (symbol to pref)) }
+    }
+
+    /** null = use the strategy chosen during training. */
+    suspend fun setStrategyOverride(symbol: String, strategy: String?) {
+        dataStore.edit { p ->
+            val m = p[Keys.STRATEGIES].orEmpty().split(';').mapNotNull { e -> e.split('=').takeIf { it.size == 2 }?.let { it[0] to it[1] } }.toMap().toMutableMap()
+            if (strategy == null) m.remove(symbol) else m[symbol] = strategy
+            p[Keys.STRATEGIES] = m.entries.joinToString(";") { "${it.key}=${it.value}" }
+        }
+    }
+
     suspend fun setTrainingMonths(months: Int) { dataStore.edit { it[Keys.TRAIN_MONTHS] = months.coerceIn(3, 36) } }
 
     /** null = automatic. */
@@ -156,4 +181,21 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
             Build.PRODUCT.contains("sdk_gphone") ||
             Build.HARDWARE.contains("ranchu") ||
             Build.HARDWARE.contains("goldfish")
+}
+
+/** Take-profit / stop-loss in net percent after fees; null = not used. */
+data class ExitPref(val takeProfitPct: Double?, val stopLossPct: Double?) {
+    companion object {
+        val DEFAULT = ExitPref(null, null)
+
+        fun encode(m: Map<String, ExitPref>) =
+            m.entries.joinToString(";") { (k, v) -> "$k=${v.takeProfitPct ?: ""}:${v.stopLossPct ?: ""}" }
+
+        fun decode(s: String?): Map<String, ExitPref> = s.orEmpty().split(';').mapNotNull { e ->
+            val kv = e.split('=')
+            if (kv.size != 2) return@mapNotNull null
+            val parts = kv[1].split(':')
+            kv[0] to ExitPref(parts.getOrNull(0)?.toDoubleOrNull(), parts.getOrNull(1)?.toDoubleOrNull())
+        }.toMap()
+    }
 }

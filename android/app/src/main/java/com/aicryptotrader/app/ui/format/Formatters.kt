@@ -55,6 +55,16 @@ object Fmt {
     fun axisTime(ms: Long, intraday: Boolean): String =
         SimpleDateFormat(if (intraday) "HH:mm" else "dd.MM", locale).format(Date(ms))
 
+    /** "2 g 4 sa", "5 sa 12 dk", "8 dk" */
+    fun duration(ms: Long): String {
+        val m = (ms / 60_000).coerceAtLeast(0)
+        return when {
+            m < 60 -> "$m dk"
+            m < 1440 -> "${m / 60} sa ${m % 60} dk"
+            else -> "${m / 1440} g ${(m % 1440) / 60} sa"
+        }
+    }
+
     /** "12 sn önce", "5 dk önce", "2 sa önce" */
     fun ago(ms: Long, now: Long = System.currentTimeMillis()): String {
         val s = ((now - ms) / 1000).coerceAtLeast(0)

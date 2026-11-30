@@ -19,6 +19,7 @@ import com.aicryptotrader.app.data.settings.NotifyMode
 import com.aicryptotrader.app.data.settings.SettingsRepository
 import com.aicryptotrader.app.domain.ml.ModelReport
 import com.aicryptotrader.app.domain.ml.Signal
+import com.aicryptotrader.app.domain.strategy.StrategyId
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
@@ -50,9 +51,12 @@ class PortfolioAndSignalsTest {
         settings.setExchange(Exchange.GATE)
         settings.setTrainingMonths(6)
         val engine = LocalMarketEngine(db.engineCandleDao(), listOf(GateProvider(HttpJson(MarketApiFactory.defaultClient())) { fake.baseUrl }), { settings.current().exchange })
+        val orders = OrderRepository(db, portfolio)
+        portfolio.afterBuy = { orders.refreshPercentOrders(it) }
+        portfolio.afterSell = { orders.cancelOrphans(it) }
         signals = SignalRepository(db, engine, settings, portfolio, object : SignalNotifier {
             override fun notify(event: SignalEvent, silent: Boolean) { notified += event to silent }
-        })
+        }, orders = orders)
     }
 
     @After fun tearDown() {
@@ -124,34 +128,53 @@ class PortfolioAndSignalsTest {
         assertEquals(setOf("BTC/USDT"), signals.models.first().keys)
     }
 
-    @Test fun notifiesOnlyOnNewOpportunityAndRespectsMuteAndAutoTrade() = runBlocking {
-        signals.train("ETH/USDT")
-        settings.setAutoTrade(true, 50)
+    /** Makes the stored state look like the previous check saw [stance] one candle earlier. */
+    private suspend fun pretendPrevious(symbol: String, stance: String) {
+        val st = db.signalDao().state(symbol)!!
+        db.signalDao().saveState(st.copy(signal = stance, candleTime = st.candleTime - 3_600_000L))
+    }
 
-        forceThresholds("ETH/USDT", buy = 0.0, sell = -1.0) // always BUY
-        val first = signals.checkAll()
-        assertEquals(listOf(Signal.BUY), first.map { it.signal })
+    @Test fun notifiesOnStanceChangeWithReasonsAutoTradesWithTpSlAndRespectsMute() = runBlocking {
+        signals.train("ETH/USDT")
+        settings.setStrategyOverride("ETH/USDT", "ML")
+        settings.setAutoTrade(true, 50)
+        settings.setExit("ETH/USDT", com.aicryptotrader.app.data.settings.ExitPref(5.0, 3.0))
+
+        // first evaluation only records the stance (no stale notification after training)
+        forceThresholds("ETH/USDT", buy = 0.0, sell = -1.0) // ML always long
+        assertTrue(signals.checkAll().isEmpty())
+        assertEquals(SignalRepository.LONG, db.signalDao().state("ETH/USDT")!!.signal)
+
+        // previous candle was flat → BUY now
+        pretendPrevious("ETH/USDT", SignalRepository.FLAT)
+        val buy = signals.checkAll()
+        assertEquals(listOf(Signal.BUY), buy.map { it.signal })
+        assertTrue("reasons explain the model", buy[0].reasons.isNotEmpty())
         assertEquals(1, notified.size)
         assertEquals(false, notified[0].second)
-        val auto = first[0].autoTrade as PortfolioRepository.OrderResult.Filled
+        val auto = buy[0].autoTrade as PortfolioRepository.OrderResult.Filled
         assertEquals(5_000.0, auto.trade.quantity * auto.trade.price + auto.trade.fee, 1e-6)
+        // the coin's TP/SL percentages were attached to the bot's position
+        val open = db.orderDao().open()
+        assertEquals(setOf("TAKE_PROFIT", "STOP_LOSS"), open.map { it.type }.toSet())
+        assertEquals(setOf(5.0, 3.0), open.map { it.percent }.toSet())
+        assertTrue(signals.events().first().first().reason.isNotBlank())
 
-        // same closed candle again → no duplicate notification
+        // same closed candle again → no duplicate
         assertTrue(signals.checkAll().isEmpty())
         assertEquals(1, notified.size)
 
-        // pretend the previous evaluation was on an older candle, now SELL
-        val st = db.signalDao().state("ETH/USDT")!!
-        db.signalDao().saveState(st.copy(candleTime = st.candleTime - 3_600_000L))
-        forceThresholds("ETH/USDT", buy = 2.0, sell = 1.0) // always SELL
+        // stance flips to flat on a newer candle → SELL (silent channel), auto-sold, TP/SL cancelled
+        pretendPrevious("ETH/USDT", SignalRepository.LONG)
+        forceThresholds("ETH/USDT", buy = 2.0, sell = 1.0) // ML never enters
         settings.setNotifyMode(NotifyMode.SILENT)
-        val sell = signals.checkAll()
-        assertEquals(listOf(Signal.SELL), sell.map { it.signal })
-        assertEquals(true, notified.last().second) // silent channel
-        assertNull(portfolio.position("ETH/USDT")) // auto-sold
+        assertEquals(listOf(Signal.SELL), signals.checkAll().map { it.signal })
+        assertEquals(true, notified.last().second)
+        assertNull(portfolio.position("ETH/USDT"))
+        assertTrue(db.orderDao().open().isEmpty())
 
-        // muted (snoozed): event recorded, no notification
-        db.signalDao().saveState(db.signalDao().state("ETH/USDT")!!.let { it.copy(candleTime = it.candleTime - 3_600_000L, signal = "HOLD") })
+        // snoozed: event recorded, no notification
+        pretendPrevious("ETH/USDT", SignalRepository.LONG)
         settings.setSnoozeUntil(System.currentTimeMillis() + 3_600_000L)
         val before = notified.size
         assertEquals(1, signals.checkAll().size)
@@ -160,10 +183,25 @@ class PortfolioAndSignalsTest {
         // notifications OFF
         settings.setSnoozeUntil(0L)
         settings.setNotifyMode(NotifyMode.OFF)
-        db.signalDao().saveState(db.signalDao().state("ETH/USDT")!!.let { it.copy(candleTime = it.candleTime - 3_600_000L, signal = "HOLD") })
+        pretendPrevious("ETH/USDT", SignalRepository.LONG)
         assertEquals(1, signals.checkAll().size)
         assertEquals(before, notified.size)
         assertEquals(4, signals.events().first().size)
+    }
+
+    @Test fun trainingComparesStrategiesAndSuggestsExits() = runBlocking {
+        val r = signals.train("SOL/USDT")
+        assertEquals(StrategyId.entries.toSet(), r.strategies.map { it.id }.toSet())
+        assertTrue(r.selected.selectable)
+        assertTrue(r.validationRows > 0 && r.testFrom > r.validationFrom)
+        r.strategies.forEach { assertTrue(it.test.equityCurve.isNotEmpty()) }
+        // a user override changes which strategy the bot trades
+        settings.setStrategyOverride("SOL/USDT", "RSI_REVERSION")
+        assertEquals(StrategyId.RSI_REVERSION, signals.strategyFor(r, settings.current()))
+        settings.setStrategyOverride("SOL/USDT", null)
+        assertEquals(r.selected, signals.strategyFor(r, settings.current()))
+        val (_, _, reasons) = signals.preview(r, StrategyId.EMA_TREND)
+        assertEquals(2, reasons.size)
     }
 
     @Test fun backgroundWorkerRuns() = runBlocking {

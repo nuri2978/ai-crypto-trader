@@ -32,6 +32,17 @@ enum class Exchange(val displayName: String) {
     BINANCE("Binance"),
 }
 
+/** One price level of an order book. */
+data class BookLevel(val price: Double, val quantity: Double)
+
+/** Top of the order book: bids best-first (highest), asks best-first (lowest). */
+data class OrderBook(val bids: List<BookLevel>, val asks: List<BookLevel>, val serverTimeMs: Long?) {
+    val bestBid get() = bids.firstOrNull()?.price
+    val bestAsk get() = asks.firstOrNull()?.price
+    val mid get() = if (bestBid != null && bestAsk != null) (bestBid!! + bestAsk!!) / 2 else null
+    val spreadPct get() = mid?.let { m -> (bestAsk!! - bestBid!!) / m * 100 }
+}
+
 /** Candles plus the exchange's own clock (HTTP Date header), used to decide which candles are closed. */
 data class CandleBatch(val candles: List<Candle>, val serverTimeMs: Long?)
 
@@ -47,7 +58,16 @@ interface CandleProvider {
     /** How far back (in candles from now) the exchange serves history, or null if unlimited. */
     val maxHistoryBars: Int? get() = null
     suspend fun fetchWindow(symbol: String, tf: Timeframe, fromMs: Long, toMs: Long): CandleBatch
+    suspend fun orderBook(symbol: String, depth: Int = 20): OrderBook
 }
+
+/** Parses [[price, qty, …], …] arrays (strings or numbers) and sorts best-first. */
+internal fun parseLevels(arr: JsonArray?, bids: Boolean): List<BookLevel> =
+    (arr ?: JsonArray(emptyList())).mapNotNull { e ->
+        val a = e as? JsonArray ?: return@mapNotNull null
+        val p = a[0].jsonPrimitive.content.toDoubleOrNull(); val q = a[1].jsonPrimitive.content.toDoubleOrNull()
+        if (p == null || q == null || p <= 0 || q <= 0) null else BookLevel(p, q)
+    }.let { l -> if (bids) l.sortedByDescending { it.price } else l.sortedBy { it.price } }
 
 /** Minimal JSON GET over OkHttp that also returns the server's Date header. */
 class HttpJson(private val client: OkHttpClient) {
@@ -106,6 +126,13 @@ class OkxProvider(private val http: HttpJson, private val base: () -> String = {
         val rows = el.dataArray("data") { it["code"]?.jsonPrimitive?.content == "0" }
         return CandleBatch(rows.map { Candle(it.lng(0), it.dbl(1), it.dbl(2), it.dbl(3), it.dbl(4), it.dbl(5)) }, date)
     }
+
+    override suspend fun orderBook(symbol: String, depth: Int): OrderBook {
+        val (el, date) = http.get(base() + "api/v5/market/books", mapOf("instId" to pair(symbol, "-"), "sz" to depth))
+        val b = el.dataArray("data") { it["code"]?.jsonPrimitive?.content == "0" }.firstOrNull()?.jsonObject
+            ?: throw InvalidResponseException("empty book")
+        return OrderBook(parseLevels(b["bids"] as? JsonArray, true), parseLevels(b["asks"] as? JsonArray, false), date)
+    }
 }
 
 /** https://api.bybit.com/v5/market/kline (spot) — result.list newest first: [start, o, h, l, c, volume, turnover]. */
@@ -128,6 +155,14 @@ class BybitProvider(private val http: HttpJson, private val base: () -> String =
         val rows = o["result"]?.jsonObject?.get("list") as? JsonArray ?: throw InvalidResponseException("list missing")
         return CandleBatch(rows.map { Candle(it.lng(0), it.dbl(1), it.dbl(2), it.dbl(3), it.dbl(4), it.dbl(5)) }, date)
     }
+
+    override suspend fun orderBook(symbol: String, depth: Int): OrderBook {
+        val (el, date) = http.get(base() + "v5/market/orderbook", mapOf("category" to "spot", "symbol" to pair(symbol, ""), "limit" to depth))
+        val o = el as? JsonObject ?: throw InvalidResponseException("object expected")
+        if (o["retCode"]?.jsonPrimitive?.content != "0") throw InvalidResponseException("bybit: ${o["retMsg"]}")
+        val r = o["result"]?.jsonObject ?: throw InvalidResponseException("result missing")
+        return OrderBook(parseLevels(r["b"] as? JsonArray, true), parseLevels(r["a"] as? JsonArray, false), date)
+    }
 }
 
 /** https://api.kucoin.com/api/v1/market/candles — newest first: [time(s), open, CLOSE, HIGH, LOW, volume, turnover]. */
@@ -149,6 +184,14 @@ class KucoinProvider(private val http: HttpJson, private val base: () -> String 
         val rows = el.dataArray("data") { it["code"]?.jsonPrimitive?.content == "200000" }
         return CandleBatch(rows.map { Candle(it.lng(0) * 1000, it.dbl(1), it.dbl(3), it.dbl(4), it.dbl(2), it.dbl(5)) }, date)
     }
+
+    override suspend fun orderBook(symbol: String, depth: Int): OrderBook {
+        val (el, date) = http.get(base() + "api/v1/market/orderbook/level2_20", mapOf("symbol" to pair(symbol, "-")))
+        val o = el as? JsonObject ?: throw InvalidResponseException("object expected")
+        if (o["code"]?.jsonPrimitive?.content != "200000") throw InvalidResponseException("kucoin: ${o["msg"]}")
+        val d = o["data"]?.jsonObject ?: throw InvalidResponseException("data missing")
+        return OrderBook(parseLevels(d["bids"] as? JsonArray, true).take(depth), parseLevels(d["asks"] as? JsonArray, false).take(depth), date)
+    }
 }
 
 /** https://api.gateio.ws/api/v4/spot/candlesticks — ascending: [t(s), quoteVol, CLOSE, HIGH, LOW, OPEN, baseVol, closed]. */
@@ -166,6 +209,12 @@ class GateProvider(private val http: HttpJson, private val base: () -> String = 
         val rows = el as? JsonArray ?: throw InvalidResponseException("array expected")
         return CandleBatch(rows.map { Candle(it.lng(0) * 1000, it.dbl(5), it.dbl(3), it.dbl(4), it.dbl(2), it.dbl(6)) }, date)
     }
+
+    override suspend fun orderBook(symbol: String, depth: Int): OrderBook {
+        val (el, date) = http.get(base() + "api/v4/spot/order_book", mapOf("currency_pair" to pair(symbol, "_"), "limit" to depth))
+        val o = el as? JsonObject ?: throw InvalidResponseException("object expected")
+        return OrderBook(parseLevels(o["bids"] as? JsonArray, true), parseLevels(o["asks"] as? JsonArray, false), date)
+    }
 }
 
 /** https://data-api.binance.vision/api/v3/klines — ascending: [openTime, o, h, l, c, volume, closeTime, …]. */
@@ -180,5 +229,11 @@ class BinanceProvider(private val http: HttpJson, private val base: () -> String
         )
         val rows = el as? JsonArray ?: throw InvalidResponseException("array expected")
         return CandleBatch(rows.map { Candle(it.lng(0), it.dbl(1), it.dbl(2), it.dbl(3), it.dbl(4), it.dbl(5)) }, date)
+    }
+
+    override suspend fun orderBook(symbol: String, depth: Int): OrderBook {
+        val (el, date) = http.get(base() + "api/v3/depth", mapOf("symbol" to pair(symbol, ""), "limit" to depth))
+        val o = el as? JsonObject ?: throw InvalidResponseException("object expected")
+        return OrderBook(parseLevels(o["bids"] as? JsonArray, true), parseLevels(o["asks"] as? JsonArray, false), date)
     }
 }

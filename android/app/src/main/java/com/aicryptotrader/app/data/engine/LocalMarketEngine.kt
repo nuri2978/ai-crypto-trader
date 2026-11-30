@@ -168,6 +168,13 @@ class LocalMarketEngine(
         p.exchange to out.distinctBy { it.time }.sortedBy { it.time }
     }
 
+    /** Live top-of-book from the selected / first reachable exchange. */
+    suspend fun orderBook(symbol: String, depth: Int = 20): Pair<Exchange, OrderBook> = withExchange { p ->
+        val b = p.orderBook(symbol, depth)
+        if (b.bids.isEmpty() || b.asks.isEmpty()) throw InvalidResponseException("empty book")
+        p.exchange to b
+    }
+
     /** Checks that an exchange answers; returns the one that did. */
     suspend fun ping(): Exchange = withExchange { p -> probe(p); p.exchange }
 

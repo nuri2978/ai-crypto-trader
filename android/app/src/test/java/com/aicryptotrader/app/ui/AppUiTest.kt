@@ -288,21 +288,49 @@ class AppUiTest {
             compose.onAllNodes(hasTestTag("signal_badge_BTC")).fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithTag("signal_badge_BTC").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("strategy_row_BUY_HOLD").performScrollTo().assertIsDisplayed()
+        waitTag("reasons_BTC")
+        if (compose.onAllNodes(hasTestTag("apply_exit_BTC")).fetchSemanticsNodes().isNotEmpty()) {
+            compose.onNodeWithTag("apply_exit_BTC").performScrollTo().performClick()
+        }
     }
 
-    @Test fun virtualPortfolioBuyAndSell() {
+    @Test fun virtualPortfolioOrderBookPreviewTpSlAndLimitOrders() {
         launch()
         compose.onNodeWithTag("nav_portfolio").performClick()
         waitTag("portfolio_summary")
         waitText("$95.000,00")
+        waitTag("spread")                       // live order book loaded
+        waitTag("order_preview")                // fill estimate from the book
         compose.onNodeWithTag("amount_field").performScrollTo().performTextReplacement("1000")
-        compose.onNodeWithTag("buy_button").performScrollTo().performClick()
+        clickChip("tp_", "+5")
+        clickChip("sl_", "−3")
+        waitTag("exit_prices")
+        compose.onNodeWithTag("use_for_bot").performScrollTo().performClick()
+        compose.onNodeWithTag("submit_order").performScrollTo().performClick()
         waitTag("order_done")
         waitTag("position_BTC")
-        compose.onNodeWithTag("sell_100").performScrollTo().performClick()
+        waitTag("order_row_TAKE_PROFIT")
+        waitTag("order_row_STOP_LOSS")
+        waitText("+%5,0")                        // bot exits saved for BTC
+        // sell everything → TP/SL are cancelled with the position
+        compose.onNodeWithTag("side_SELL").performScrollTo().performClick()
+        clickChip("sellpct_", "100%")
+        compose.onNodeWithTag("submit_order").performScrollTo().performClick()
         compose.waitUntil(15_000) { compose.onAllNodes(hasTestTag("position_BTC")).fetchSemanticsNodes().isEmpty() }
+        waitTag("perf_stats")
+        // limit buy order, then cancel it
+        compose.onNodeWithTag("side_BUY").performScrollTo().performClick()
+        compose.onNodeWithTag("mode_LIMIT").performScrollTo().performClick()
+        compose.onNodeWithTag("limit_price_field").performScrollTo().performTextReplacement("80000")
+        compose.onNodeWithTag("submit_order").performScrollTo().performClick()
+        waitTag("order_placed")
+        compose.onNodeWithTag("cancel_LIMIT_BUY").performScrollTo().performClick()
+        compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag("cancel_LIMIT_BUY")).fetchSemanticsNodes().isEmpty() }
+        // insufficient cash is rejected
+        compose.onNodeWithTag("mode_MARKET").performScrollTo().performClick()
         compose.onNodeWithTag("amount_field").performScrollTo().performTextReplacement("999999")
-        compose.onNodeWithTag("buy_button").performScrollTo().performClick()
+        compose.onNodeWithTag("submit_order").performScrollTo().performClick()
         waitTag("order_rejected")
         compose.onNodeWithTag("reset_button").performScrollTo().performClick()
         compose.onNodeWithTag("reset_balance_field").performScrollTo().performTextReplacement("5000")

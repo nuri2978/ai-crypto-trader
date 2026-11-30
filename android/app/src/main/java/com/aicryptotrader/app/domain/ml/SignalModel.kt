@@ -1,6 +1,12 @@
 package com.aicryptotrader.app.domain.ml
 
+import com.aicryptotrader.app.domain.indicators.IndicatorSet
 import com.aicryptotrader.app.domain.indicators.Indicators
+import com.aicryptotrader.app.domain.strategy.ExitSuggestion
+import com.aicryptotrader.app.domain.strategy.Strategies
+import com.aicryptotrader.app.domain.strategy.StrategyContext
+import com.aicryptotrader.app.domain.strategy.StrategyId
+import com.aicryptotrader.app.domain.strategy.StrategyResult
 import com.aicryptotrader.app.domain.model.Candle
 import kotlinx.serialization.Serializable
 import kotlin.math.abs
@@ -143,6 +149,14 @@ data class ModelReport(
     val sellThreshold: Double,
     val backtest: BacktestResult,
     val model: LogisticModel,
+    // ---- V1.2 (defaults keep V1.1 reports readable) ----
+    val validationRows: Int = 0,
+    val validationFrom: Long = 0,
+    val testFrom: Long = 0,
+    val strategies: List<StrategyResult> = emptyList(),
+    /** Strategy with the best validation Sharpe ratio; what the bot trades by default. */
+    val selected: StrategyId = StrategyId.ML,
+    val exit: ExitSuggestion? = null,
 )
 
 enum class Signal { BUY, SELL, HOLD }
@@ -152,21 +166,29 @@ object Trainer {
     const val MIN_MOVE_PCT = 0.2   // must beat ~2× fees to count as "up"
     const val FEE = 0.001          // 0.1 % per side
     const val TEST_FRACTION = 0.2
+    const val VALIDATION_FRACTION = 0.2
+    val TP_GRID = listOf(0.0, 1.0, 2.0, 3.0, 5.0, 8.0, 10.0, 15.0)
+    val SL_GRID = listOf(0.0, 1.0, 2.0, 3.0, 5.0, 8.0, 10.0)
 
     /**
-     * Trains on the oldest 80 % of the history and evaluates on the most recent 20 %
-     * (chronological split: the model never sees the test period). Thresholds come from
-     * the training predictions: top 15 % → BUY, bottom 15 % → SELL.
+     * Chronological three-way split — the model never sees later data:
+     *  - oldest 60 %: fit the logistic model and its BUY/SELL thresholds (top/bottom 15 % of
+     *    training probabilities);
+     *  - next 20 % (validation): choose the bot's strategy (best Sharpe ratio among the ML model
+     *    and the rule strategies) and its take-profit / stop-loss percentages;
+     *  - newest 20 % (test): touched only once, to report honest results.
+     * [HORIZON] rows are purged at each boundary so labels never peek across it.
      */
     fun train(symbol: String, exchange: String, timeframe: String, candles: List<Candle>, now: Long): ModelReport {
         require(candles.size >= Features.WARMUP + 500) { "not enough history (${candles.size})" }
         val feats = Features.build(candles)
         val labels = Labels.build(candles, HORIZON, MIN_MOVE_PCT)
         val idx = candles.indices.filter { feats[it] != null && labels[it] != null }
-        val split = (idx.size * (1 - TEST_FRACTION)).toInt()
-        // Purge HORIZON rows at the boundary so training labels never peek into the test period.
-        val trainIdx = idx.subList(0, max(0, split - HORIZON))
-        val testIdx = idx.subList(split, idx.size)
+        val s1 = (idx.size * (1 - TEST_FRACTION - VALIDATION_FRACTION)).toInt()
+        val s2 = (idx.size * (1 - TEST_FRACTION)).toInt()
+        val trainIdx = idx.subList(0, max(0, s1 - HORIZON))
+        val valIdx = idx.subList(s1, max(s1, s2 - HORIZON))
+        val testIdx = idx.subList(s2, idx.size)
         val model = LogisticModel.train(trainIdx.map { feats[it]!! }, trainIdx.map { labels[it]!! })
 
         val trainP = trainIdx.map { model.predict(feats[it]!!) }.sorted()
@@ -178,10 +200,48 @@ object Trainer {
         val acc = testP.zip(testY).count { (p, y) -> (p >= 0.5) == (y == 1) } * 100.0 / testY.size
         val base = max(testY.average(), 1 - testY.average()) * 100
 
-        val bt = backtest(testIdx.map { candles[it] } + candles.subList(testIdx.last() + 1, candles.size), testP, buyTh, sellTh)
+        // ---- strategy comparison ----
+        val ctx = StrategyContext(candles, IndicatorSet.from(candles.map { it.close }), feats, model, buyTh, sellTh)
+        val vFrom = valIdx.first(); val vTo = valIdx.last() + 1
+        val tFrom = testIdx.first(); val tTo = candles.size
+        val positions = StrategyId.entries.associateWith { Strategies.positions(it, ctx) }
+        val results = StrategyId.entries.map { id ->
+            StrategyResult(
+                id,
+                Strategies.evaluate(id, candles, positions.getValue(id), vFrom, vTo),
+                Strategies.evaluate(id, candles, positions.getValue(id), tFrom, tTo),
+            )
+        }
+        val candidates = results.filter { it.id.selectable && it.validation.trades >= 3 }
+        val selected = (candidates.maxByOrNull { it.validation.sharpe } ?: results.first { it.id == StrategyId.ML }).id
+
+        // ---- take-profit / stop-loss grid for the selected strategy (validation only) ----
+        val selPos = positions.getValue(selected)
+        val grid = TP_GRID.flatMap { tp -> SL_GRID.map { sl -> tp to sl } }.map { (tp, sl) ->
+            Triple(tp, sl, Strategies.evaluate(selected, candles, selPos, vFrom, vTo, tp, sl))
+        }.filter { it.third.trades >= 3 }
+        val best = grid.maxByOrNull { it.third.sharpe }
+        val exit = best?.let { (tp, sl, v) ->
+            ExitSuggestion(
+                tp, sl, v,
+                Strategies.evaluate(selected, candles, selPos, tFrom, tTo, tp, sl),
+                results.first { it.id == selected }.test,
+            )
+        }
+
+        val ml = results.first { it.id == StrategyId.ML }.test
+        val bh = results.first { it.id == StrategyId.BUY_HOLD }.test
         return ModelReport(
             symbol, timeframe, exchange, now, candles.first().time, candles.last().time,
-            trainIdx.size, testIdx.size, HORIZON, acc, base, auc(testP, testY), buyTh, sellTh, bt, model,
+            trainIdx.size, testIdx.size, HORIZON, acc, base, auc(testP, testY), buyTh, sellTh,
+            BacktestResult(ml.returnPct, bh.returnPct, ml.trades, ml.winRatePct, ml.maxDrawdownPct, ml.exposurePct),
+            model,
+            validationRows = valIdx.size,
+            validationFrom = candles[vFrom].time,
+            testFrom = candles[tFrom].time,
+            strategies = results,
+            selected = selected,
+            exit = exit,
         )
     }
 

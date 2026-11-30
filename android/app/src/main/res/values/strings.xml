@@ -192,4 +192,96 @@
     <string name="notif_auto_bought">Sanal portföyde %1$s USDT\'lik alım yapıldı.</string>
     <string name="notif_auto_sold">Sanal portföyde %1$s USDT\'lik satış yapıldı.</string>
     <string name="notif_disclaimer">Model tahminidir, yatırım tavsiyesi değildir.</string>
+
+    <!-- V1.2: trading screen -->
+    <string name="equity_curve">Portföy değeri (anlık görüntüler)</string>
+    <string name="realized_pnl">Gerçekleşen K/Z</string>
+    <string name="fees_paid">Ödenen komisyon</string>
+    <string name="win_rate">Kazanan · satış</string>
+    <string name="best_worst">En iyi işlem %1$s USDT · en kötü %2$s USDT</string>
+    <string name="range_24h">24s aralık %1$s – %2$s · hacim %3$s</string>
+    <string name="chart_legend_lines">1s mumlar · mavi: ortalama maliyet · yeşil: kâr al · kırmızı: zarar kes · sarı: limit emir</string>
+    <string name="order_book">Emir defteri</string>
+    <string name="loading_book">Emir defteri yükleniyor…</string>
+    <string name="book_price">Fiyat</string>
+    <string name="book_qty">Miktar</string>
+    <string name="spread">Alış-satış farkı %%%1$s · orta fiyat %2$s</string>
+    <string name="mode_market">Piyasa</string>
+    <string name="mode_limit">Limit</string>
+    <string name="limit_buy_price">Alış limit fiyatı (USDT)</string>
+    <string name="limit_sell_price">Satış limit fiyatı (USDT)</string>
+    <string name="you_hold">Elinizde %1$s %2$s var</string>
+    <string name="sell_coin">%1$s SAT</string>
+    <string name="place_limit_buy">%1$s limit alış emri ver</string>
+    <string name="place_limit_sell">%1$s limit satış emri ver</string>
+    <string name="pv_qty">≈ %1$s %2$s alınır · ort. dolum %3$s</string>
+    <string name="pv_fee_cash">Komisyon %1$s USDT · işlem sonrası nakit %2$s USDT</string>
+    <string name="pv_breakeven">Başa baş satış fiyatı %1$s</string>
+    <string name="pv_sell">%1$s %2$s satılır · ort. dolum %3$s · eline geçen %4$s USDT</string>
+    <string name="pv_pnl">Tahmini K/Z %1$s USDT (%2$s)</string>
+    <string name="pv_slippage">Emir defterine göre kayma %%%1$s</string>
+    <string name="pv_thin_book">(görünen derinlik yetersiz)</string>
+    <string name="pv_limit_buy">Fiyat %3$s veya altına inince ≈ %1$s %2$s alınır</string>
+    <string name="pv_limit_sell">Fiyat %3$s veya üstüne çıkınca %1$s %2$s satılır</string>
+    <string name="pv_distance">Güncel fiyata uzaklık %1$s</string>
+    <string name="exit_title">Kâr al / zarar kes</string>
+    <string name="exit_desc">Yüzdeler, iki işlemin komisyonu düşüldükten sonraki NET kâr/zarardır ve pozisyonun ortalama maliyetine göre hesaplanır. Aynı coinden tekrar alınca hedefler yeni maliyete göre güncellenir.</string>
+    <string name="take_profit_pct">Kâr al % (net)</string>
+    <string name="stop_loss_pct">Zarar kes % (net)</string>
+    <string name="tp_at">Kâr al: %1$s</string>
+    <string name="sl_at">Zarar kes: %1$s</string>
+    <string name="use_for_bot">Bu oranları %1$s için otomatik işlemde (bot) de kullan</string>
+    <string name="save_protection">Açık pozisyona uygula</string>
+    <string name="protection_added">Kâr al / zarar kes emirleri eklendi.</string>
+    <string name="protection_saved">Kâr al / zarar kes güncellendi.</string>
+    <string name="order_placed">%1$s emri verildi: %2$s</string>
+    <string name="orders_title">Emirler</string>
+    <string name="no_orders">Bekleyen emir yok.</string>
+    <string name="order_limit_buy">Limit alış</string>
+    <string name="order_limit_sell">Limit satış</string>
+    <string name="order_stop_loss">Zarar kes</string>
+    <string name="order_take_profit">Kâr al</string>
+    <string name="status_open">Bekliyor</string>
+    <string name="status_filled">Gerçekleşti</string>
+    <string name="status_cancelled">İptal</string>
+    <string name="status_failed">Gerçekleşemedi</string>
+    <string name="distance">uzaklık %1$s</string>
+    <string name="order_short">emir</string>
+    <string name="held_for">%1$s süredir · açılış %2$s</string>
+    <string name="avg_cost_label">Ort. maliyet</string>
+    <string name="breakeven">Başa baş</string>
+    <string name="share">Portföy payı</string>
+    <string name="position_exits">Kâr al: %1$s · Zarar kes: %2$s</string>
+    <string name="bot_exits_line">%1$s bot hedefleri: kâr al %2$s · zarar kes %3$s</string>
+
+    <!-- V1.2: strategies -->
+    <string name="stance_long">AL · pozisyonda</string>
+    <string name="stance_flat">NAKİTTE</string>
+    <string name="why_now">Neden?</string>
+    <string name="retrain_for_comparison">Strateji karşılaştırması ve kâr al önerisi için modeli yeniden eğitin.</string>
+    <string name="strategy_comparison">Strateji karşılaştırması (test dönemi)</string>
+    <string name="strategy_comparison_desc">Tüm stratejiler aynı geçmiş veride %0,1 komisyonla denenir. ★ = doğrulama döneminde en iyi Sharpe oranı (botun varsayılanı). Sonuçlar seçimde hiç kullanılmamış son dönemden; yeşil = al-tut\'tan iyi.</string>
+    <string name="col_strategy">Strateji</string>
+    <string name="col_test">Getiri</string>
+    <string name="col_trades">İşlem</string>
+    <string name="col_dd">Düşüş</string>
+    <string name="curve_legend">Test dönemi sermaye: yeşil %1$s · mor AI modeli · gri al-tut</string>
+    <string name="bot_strategy">Botun kullanacağı strateji</string>
+    <string name="strategy_auto">Otomatik (%1$s)</string>
+    <string name="exit_suggestion_title">Önerilen kâr al / zarar kes</string>
+    <string name="exit_suggestion">Kâr al %1$s · zarar kes %2$s (net)</string>
+    <string name="exit_suggestion_result">Test: %1$s (TP/SL olmadan %2$s) · %3$d işlem · %%%4$s kazanan</string>
+    <string name="apply_exit">Bot için uygula</string>
+    <string name="exit_applied">Bot için uygulandı</string>
+    <string name="none">yok</string>
+    <string name="ml_model_stats">AI modeli (lojistik regresyon)</string>
+    <string name="periods">Doğrulama %1$s · test %2$s itibarıyla</string>
+
+    <!-- V1.2: notifications -->
+    <string name="notif_text_strategy">Fiyat %1$s · strateji: %2$s</string>
+    <string name="notif_why">Neden:</string>
+    <string name="notif_order_title">%1$s gerçekleşti · %2$s</string>
+    <string name="notif_order_filled">%1$s adet @ %2$s (tetik %3$s).</string>
+    <string name="notif_order_pnl">K/Z %1$s USDT.</string>
+    <string name="notif_order_failed">Emir gerçekleşemedi (yetersiz nakit veya pozisyon yok).</string>
 </resources>

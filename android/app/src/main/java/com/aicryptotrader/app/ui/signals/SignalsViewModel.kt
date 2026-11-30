@@ -7,7 +7,10 @@ import com.aicryptotrader.app.data.SignalRepository
 import com.aicryptotrader.app.data.local.SignalEventEntity
 import com.aicryptotrader.app.data.local.SignalStateEntity
 import com.aicryptotrader.app.data.settings.AppSettings
+import com.aicryptotrader.app.data.settings.ExitPref
 import com.aicryptotrader.app.data.settings.SettingsRepository
+import com.aicryptotrader.app.domain.strategy.Reason
+import com.aicryptotrader.app.domain.strategy.StrategyId
 import com.aicryptotrader.app.domain.ml.ModelReport
 import com.aicryptotrader.app.domain.model.AppError
 import kotlinx.coroutines.CancellationException
@@ -20,7 +23,11 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+/** Live stance of a symbol's bot strategy with its explanation. */
+data class StrategyPreview(val strategy: StrategyId, val long: Boolean, val probability: Double, val reasons: List<Reason>)
+
 data class SignalsUi(
+    val previews: Map<String, StrategyPreview> = emptyMap(),
     /** symbol → training progress 0..1 while training. */
     val training: Map<String, Float> = emptyMap(),
     val trainErrors: Map<String, AppError> = emptyMap(),
@@ -45,6 +52,30 @@ class SignalsViewModel(
     init {
         // Evaluate once when the screen opens (the background worker does it every 15 min).
         viewModelScope.launch { if (signals.models.first().isNotEmpty()) checkNow() }
+    }
+
+    fun setStrategy(symbol: String, id: StrategyId?) = viewModelScope.launch {
+        settingsRepo.setStrategyOverride(symbol, id?.name)
+        refreshPreviews()
+    }
+
+    fun applyExit(symbol: String, tp: Double, sl: Double) = viewModelScope.launch {
+        settingsRepo.setExit(symbol, ExitPref(tp.takeIf { it > 0 }, sl.takeIf { it > 0 }))
+    }
+
+    /** Recomputes each trained symbol's current stance and reasons (no notifications). */
+    fun refreshPreviews() = viewModelScope.launch {
+        val s = settingsRepo.current()
+        signals.models.first().values.forEach { r ->
+            val id = signals.strategyFor(r, s)
+            try {
+                val (long, p, reasons) = signals.preview(r, id)
+                _ui.update { it.copy(previews = it.previews + (r.symbol to StrategyPreview(id, long, p, reasons))) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            }
+        }
     }
 
     fun setTrainingMonths(m: Int) = viewModelScope.launch { settingsRepo.setTrainingMonths(m) }
@@ -75,6 +106,7 @@ class SignalsViewModel(
             try {
                 val n = signals.checkAll().size
                 _ui.update { it.copy(checking = false, lastCheckNewEvents = n) }
+                refreshPreviews()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

@@ -80,6 +80,9 @@ class SignalModelTest {
         assertTrue(r.testAccuracyPct in 0.0..100.0)
         // this synthetic market is partly predictable (smooth cycles) → the model must beat chance
         assertTrue("auc ${r.testAuc}", r.testAuc > 0.55)
+        assertEquals(8, r.strategies.size)
+        assertTrue(r.selected.selectable)
+        assertTrue(r.testFrom > r.validationFrom)
         assertEquals(Signal.BUY, Trainer.signalFor(r.buyThreshold, r))
         assertEquals(Signal.SELL, Trainer.signalFor(r.sellThreshold, r))
         assertEquals(Signal.HOLD, Trainer.signalFor((r.buyThreshold + r.sellThreshold) / 2, r))

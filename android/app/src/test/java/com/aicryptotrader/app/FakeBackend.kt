@@ -47,6 +47,11 @@ class FakeBackend {
                     path.startsWith("/api/v1/health") -> json(health())
                     path.startsWith("/api/v1/tickers") -> json(tickers())
                     path.startsWith("/api/v1/candles") -> json(backendCandles(p("symbol"), p("timeframe"), p("limit").toInt()))
+                    path.startsWith("/api/v5/market/books") -> json(book("okx", p("instId").substringBefore("-")))
+                    path.startsWith("/v5/market/orderbook") -> json(book("bybit", p("symbol").removeSuffix("USDT")))
+                    path.startsWith("/api/v1/market/orderbook") -> json(book("kucoin", p("symbol").substringBefore("-")))
+                    path.startsWith("/api/v4/spot/order_book") -> json(book("gate", p("currency_pair").substringBefore("_")))
+                    path.startsWith("/api/v3/depth") -> json(book("binance", p("symbol").removeSuffix("USDT")))
                     path.startsWith("/api/v5/market/") -> json(okx(p("instId"), p("bar"), p("before").toLong(), p("after").toLong(), p("limit").toInt()))
                     path.startsWith("/v5/market/kline") -> json(bybit(p("symbol"), p("interval"), p("start").toLong(), p("end").toLong(), p("limit").toInt()))
                     path.startsWith("/api/v1/market/candles") -> json(kucoin(p("symbol"), p("type"), p("startAt").toLong(), p("endAt").toLong()))
@@ -139,6 +144,25 @@ class FakeBackend {
         val step = tfMs.getValue(interval)
         val list = rows(symbol.removeSuffix("USDT"), step, startTime, endTime).take(limit)
         return "[" + list.joinToString(",") { r -> """[${r.t},"${r.o}","${r.h}","${r.l}","${r.c}","${r.v}",${r.t + step - 1},"0",10,"0","0","0"]""" } + "]"
+    }
+
+    /** Deterministic book around the current price: level k at ±0.01 %·k with k × 0.5 units. */
+    fun bookLevels(baseAsset: String): Pair<List<Pair<Double, Double>>, List<Pair<Double, Double>>> {
+        val p = price(baseAsset, serverClock())
+        val asks = (1..20).map { k -> p * (1 + 0.0001 * k) to 0.5 * k }
+        val bids = (1..20).map { k -> p * (1 - 0.0001 * k) to 0.5 * k }
+        return bids to asks
+    }
+
+    private fun book(format: String, baseAsset: String): String {
+        val (bids, asks) = bookLevels(baseAsset)
+        fun arr(l: List<Pair<Double, Double>>, extra: String = "") = l.joinToString(",", "[", "]") { (px, q) -> """["$px","$q"$extra]""" }
+        return when (format) {
+            "okx" -> """{"code":"0","msg":"","data":[{"asks":${arr(asks, ",\"0\",\"1\"")},"bids":${arr(bids, ",\"0\",\"1\"")},"ts":"${serverClock()}"}]}"""
+            "bybit" -> """{"retCode":0,"retMsg":"OK","result":{"s":"X","b":${arr(bids)},"a":${arr(asks)},"ts":${serverClock()}}}"""
+            "kucoin" -> """{"code":"200000","data":{"time":${serverClock()},"bids":${arr(bids)},"asks":${arr(asks)}}}"""
+            else -> """{"lastUpdateId":1,"bids":${arr(bids)},"asks":${arr(asks)}}"""
+        }
     }
 
     // ---------- FastAPI backend ----------

@@ -125,6 +125,8 @@ fun CandlestickChart(
     selectedIndex: Int? = null,
     onSelect: ((Int) -> Unit)? = null,
     intraday: Boolean = true,
+    /** Horizontal reference lines (e.g. average cost, take-profit, stop-loss). */
+    priceLines: List<Pair<Double, Color>> = emptyList(),
 ) {
     val colors = TradingTheme.colors
     val measurer = rememberTextMeasurer()
@@ -153,6 +155,7 @@ fun CandlestickChart(
             overlays.forEach { s -> s.values.getOrNull(i)?.let { lo = min(lo, it); hi = max(hi, it) } }
             band?.let { (u, l) -> u.getOrNull(i)?.let { hi = max(hi, it) }; l.getOrNull(i)?.let { lo = min(lo, it) } }
         }
+        priceLines.forEach { (v, _) -> lo = min(lo, v); hi = max(hi, v) }
         if (hi <= lo) { hi = lo * 1.001 + 1e-9; lo *= 0.999 }
         val pad = (hi - lo) * 0.06
         lo -= pad; hi += pad
@@ -197,6 +200,13 @@ fun CandlestickChart(
         }
 
         overlays.forEach { drawSeries(it.values, range, ::x, ::y, it.color, it.width) }
+
+        priceLines.forEach { (v, col) ->
+            val yy = y(v)
+            drawLine(col, Offset(0f, yy), Offset(plotWidth, yy), 1.5f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 6f)))
+            val t = measurer.measure(Fmt.price(v), labelStyle.copy(color = col))
+            drawText(t, topLeft = Offset(plotWidth + 6f, (yy - t.size.height / 2f).clampSafe(0f, priceH - t.size.height)))
+        }
 
         // Last close marker
         val last = candles[range.last]
@@ -328,3 +338,49 @@ private fun DrawScope.drawTimeAxis(
 }
 
 private fun Float.clampSafe(lo: Float, hi: Float): Float = if (hi < lo) lo else coerceIn(lo, hi)
+
+/**
+ * Plain line chart without gestures (equity curves). All series share the y-axis;
+ * x is the point index scaled to the width. [baseline] draws a dashed reference line.
+ */
+@Composable
+fun SimpleLineChart(
+    series: List<LineSeries>,
+    modifier: Modifier = Modifier,
+    baseline: Double? = null,
+    label: (Double) -> String = { Fmt.number(it, 2) },
+) {
+    val colors = TradingTheme.colors
+    val measurer = rememberTextMeasurer()
+    val labelStyle = TextStyle(color = colors.axisText, fontSize = 10.sp)
+    Canvas(modifier.testTag("line_chart")) {
+        val all = series.flatMap { s -> s.values.filterNotNull() } + listOfNotNull(baseline)
+        if (all.isEmpty()) return@Canvas
+        var lo = all.min(); var hi = all.max()
+        if (hi <= lo) { hi = lo + 1e-6; lo -= 1e-6 }
+        val pad = (hi - lo) * 0.08; lo -= pad; hi += pad
+        val axisW = AxisWidth.toPx()
+        val w = size.width - axisW
+        val h = size.height
+        fun y(v: Double) = (h * (1 - (v - lo) / (hi - lo))).toFloat()
+        for (k in 0..3) {
+            val v = lo + (hi - lo) * k / 3
+            drawLine(colors.grid, Offset(0f, y(v)), Offset(w, y(v)), 1f)
+            val t = measurer.measure(label(v), labelStyle)
+            drawText(t, topLeft = Offset(w + 6f, (y(v) - t.size.height / 2f).clampSafe(0f, h - t.size.height)))
+        }
+        baseline?.let { drawLine(colors.axisText.copy(alpha = 0.6f), Offset(0f, y(it)), Offset(w, y(it)), 1f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f))) }
+        series.forEach { s ->
+            val n = s.values.size
+            if (n < 2) return@forEach
+            val path = Path()
+            var started = false
+            s.values.forEachIndexed { i, v ->
+                if (v == null) { started = false; return@forEachIndexed }
+                val xx = w * i / (n - 1).toFloat()
+                if (!started) { path.moveTo(xx, y(v)); started = true } else path.lineTo(xx, y(v))
+            }
+            drawPath(path, s.color, style = Stroke(width = s.width * density))
+        }
+    }
+}

@@ -56,6 +56,10 @@ class MarketRepository(
     private val _connection = MutableStateFlow<ConnectionState>(ConnectionState.Unknown)
     val connection: StateFlow<ConnectionState> = _connection.asStateFlow()
 
+    private val _prices = MutableStateFlow<Map<String, Double>>(emptyMap())
+    /** Last prices from the most recent successful ticker load (drives order triggers). */
+    val latestPrices: StateFlow<Map<String, Double>> = _prices.asStateFlow()
+
     private val _symbols = MutableStateFlow(DEFAULT_SYMBOLS)
     /** Symbols reported by the backend (falls back to the V1.0 defaults). */
     val symbols: StateFlow<List<String>> = _symbols.asStateFlow()
@@ -89,6 +93,7 @@ class MarketRepository(
             val now = clock()
             db.tickerDao().replaceAll(tickers.map { TickerEntity.from(it, trend.name, now) })
             if (tickers.isNotEmpty()) _symbols.value = tickers.map { it.symbol }
+            _prices.value = tickers.associate { it.symbol to it.lastPrice }
             onSuccess()
             LoadResult(MarketSnapshot(tickers, trend, now, fromCache = false), null)
         } catch (e: CancellationException) {

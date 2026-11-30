@@ -5,8 +5,13 @@ import com.aicryptotrader.app.data.local.AppDatabase
 import com.aicryptotrader.app.data.local.ModelEntity
 import com.aicryptotrader.app.data.local.SignalEventEntity
 import com.aicryptotrader.app.data.local.SignalStateEntity
+import com.aicryptotrader.app.data.settings.AppSettings
+import com.aicryptotrader.app.data.settings.NotifyMode
 import com.aicryptotrader.app.data.settings.SettingsRepository
-import com.aicryptotrader.app.domain.ml.Features
+import com.aicryptotrader.app.domain.strategy.Reason
+import com.aicryptotrader.app.domain.strategy.Strategies
+import com.aicryptotrader.app.domain.strategy.StrategyContext
+import com.aicryptotrader.app.domain.strategy.StrategyId
 import com.aicryptotrader.app.domain.ml.ModelReport
 import com.aicryptotrader.app.domain.ml.Signal
 import com.aicryptotrader.app.domain.ml.Trainer
@@ -27,6 +32,9 @@ data class SignalEvent(
     val price: Double,
     val candleTime: Long,
     val autoTrade: PortfolioRepository.OrderResult? = null,
+    val strategy: StrategyId = StrategyId.ML,
+    /** Why: indicator values or the model's strongest feature contributions. */
+    val reasons: List<Reason> = emptyList(),
 )
 
 /** Delivers signal notifications; implemented with Android notifications in the app, faked in tests. */
@@ -36,9 +44,9 @@ interface SignalNotifier {
 }
 
 /**
- * Trains one model per symbol on years of closed 1h candles and turns the newest closed
- * candle into BUY / SELL / HOLD. A notification is sent only when a symbol's signal
- * *changes* to BUY or SELL, so the same opportunity is never reported twice.
+ * Trains one model per symbol on years of closed 1h candles, compares it with rule-based
+ * strategies, and turns the newest closed candle into a stance of the chosen strategy.
+ * A notification is sent only when that stance changes, so an opportunity is reported once.
  */
 class SignalRepository(
     private val db: AppDatabase,
@@ -47,6 +55,8 @@ class SignalRepository(
     private val portfolio: PortfolioRepository,
     private val notifier: SignalNotifier,
     private val clock: () -> Long = System::currentTimeMillis,
+    /** For TP/SL after automatic buys (optional in tests). */
+    private val orders: OrderRepository? = null,
 ) {
     private val dao = db.signalDao()
     private val json = Json { ignoreUnknownKeys = true }
@@ -70,39 +80,75 @@ class SignalRepository(
         return report
     }
 
+    /** Strategy the bot trades for [report]'s symbol: the user's override or the training choice. */
+    fun strategyFor(report: ModelReport, s: AppSettings): StrategyId =
+        s.strategyOverrides[report.symbol]?.let { runCatching { StrategyId.valueOf(it) }.getOrNull() }?.takeIf { it.selectable } ?: report.selected
+
+    /** Current stance and reasons for one symbol (no side effects) — used by the Signals screen. */
+    suspend fun preview(report: ModelReport, strategy: StrategyId): Triple<Boolean, Double, List<Reason>> {
+        val candles = engine.candles(report.symbol, TF, CHECK_BARS)
+        return withContext(Dispatchers.Default) {
+            val ctx = StrategyContext.of(candles, report.model, report.buyThreshold, report.sellThreshold)
+            val pos = Strategies.positions(strategy, ctx)
+            Triple(pos.last() == 1, ctx.probs.last() ?: 0.0, Strategies.explain(strategy, ctx))
+        }
+    }
+
     /**
-     * Evaluates every trained model on the newest closed 1h candle. Returns the new
-     * opportunities (signal changed to BUY or SELL); notifies and auto-trades for each.
+     * Evaluates each trained symbol's strategy on the newest closed 1h candle. The stance
+     * (LONG = strategy wants to hold the coin, FLAT = not) is stored; when it changes a
+     * BUY or SELL opportunity is created, recorded with its reasons, notified (unless muted)
+     * and — if enabled — executed in the virtual portfolio with the coin's TP/SL percentages.
+     * Changes missed while the phone slept are caught on the next check.
      */
     suspend fun checkAll(): List<SignalEvent> = checkLock.withLock {
         val reports = dao.models().mapNotNull { runCatching { json.decodeFromString(ModelReport.serializer(), it.reportJson) }.getOrNull() }
         val s = settings.current()
         val out = mutableListOf<SignalEvent>()
         for (report in reports) {
-            val candles = engine.candles(report.symbol, TF, Features.WARMUP + 100)
-            val feats = withContext(Dispatchers.Default) { Features.build(candles) }
-            val x = feats.lastOrNull() ?: continue
-            val p = report.model.predict(x)
-            val signal = Trainer.signalFor(p, report)
+            val strategy = strategyFor(report, s)
+            val candles = engine.candles(report.symbol, TF, CHECK_BARS)
+            val (pos, ctx) = withContext(Dispatchers.Default) {
+                val ctx = StrategyContext.of(candles, report.model, report.buyThreshold, report.sellThreshold)
+                Strategies.positions(strategy, ctx) to ctx
+            }
             val last = candles.last()
+            val stance = if (pos.last() == 1) LONG else FLAT
+            val p = ctx.probs.last() ?: 0.0
             val prev = dao.state(report.symbol)
-            dao.saveState(SignalStateEntity(report.symbol, signal.name, p, last.time, clock()))
-            val isNewCandle = prev == null || last.time > prev.candleTime
-            if (!isNewCandle || signal == Signal.HOLD || signal.name == prev?.signal) continue
+            dao.saveState(SignalStateEntity(report.symbol, stance, p, last.time, clock()))
+            val changed = when {
+                prev == null -> pos.size >= 2 && pos[pos.size - 1] != pos[pos.size - 2] // only a transition on the newest candle
+                last.time <= prev.candleTime -> false
+                else -> prev.signal != stance
+            }
+            if (!changed) continue
 
-            var event = SignalEvent(report.symbol, signal, p, last.close, last.time)
-            if (s.autoTrade) event = event.copy(autoTrade = autoTrade(event, s.autoTradePct))
-            dao.addEvent(SignalEventEntity(symbol = event.symbol, signal = signal.name, probability = p, price = last.close, candleTime = last.time, createdAt = clock()))
-            if (!s.notificationsMuted(clock())) notifier.notify(event, silent = s.notifyMode == com.aicryptotrader.app.data.settings.NotifyMode.SILENT)
+            val signal = if (stance == LONG) Signal.BUY else Signal.SELL
+            val reasons = withContext(Dispatchers.Default) { Strategies.explain(strategy, ctx) }
+            var event = SignalEvent(report.symbol, signal, p, last.close, last.time, strategy = strategy, reasons = reasons)
+            if (s.autoTrade) event = event.copy(autoTrade = autoTrade(event, s))
+            dao.addEvent(
+                SignalEventEntity(
+                    symbol = event.symbol, signal = signal.name, probability = p, price = last.close, candleTime = last.time,
+                    createdAt = clock(), reason = reasons.joinToString("\n") { it.text }, strategy = strategy.name,
+                ),
+            )
+            if (!s.notificationsMuted(clock())) notifier.notify(event, silent = s.notifyMode == NotifyMode.SILENT)
             out += event
         }
         out
     }
 
-    private suspend fun autoTrade(e: SignalEvent, pct: Int): PortfolioRepository.OrderResult? = when (e.signal) {
+    private suspend fun autoTrade(e: SignalEvent, s: AppSettings): PortfolioRepository.OrderResult? = when (e.signal) {
         Signal.BUY -> if (portfolio.position(e.symbol) != null) null else {
             val cash = portfolio.ensureWallet().cash
-            portfolio.buy(e.symbol, cash * pct / 100.0, e.price, source = "AUTO")
+            portfolio.buy(e.symbol, cash * s.autoTradePct / 100.0, e.price, source = "AUTO").also { r ->
+                val exit = s.exitFor(e.symbol)
+                if (r is PortfolioRepository.OrderResult.Filled && (exit.takeProfitPct != null || exit.stopLossPct != null)) {
+                    orders?.setProtectionPercent(e.symbol, exit.takeProfitPct, exit.stopLossPct)
+                }
+            }
         }
         Signal.SELL -> if (portfolio.position(e.symbol) == null) null else portfolio.sell(e.symbol, 1.0, e.price, source = "AUTO")
         Signal.HOLD -> null
@@ -110,5 +156,9 @@ class SignalRepository(
 
     companion object {
         val TF = Timeframe.H1
+        /** EMA 200 warm-up + room for stateful strategies to settle. */
+        const val CHECK_BARS = 500
+        const val LONG = "LONG"
+        const val FLAT = "FLAT"
     }
 }

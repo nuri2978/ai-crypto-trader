@@ -56,6 +56,15 @@ class LiveExchangesTest {
                     "win ${"%.0f".format(b.winRatePct)}%, maxDD ${"%.1f".format(b.maxDrawdownPct)}%, " +
                     "thresholds ${"%.3f".format(r.sellThreshold)}/${"%.3f".format(r.buyThreshold)}, ${(System.nanoTime() - t0) / 1_000_000} ms\n",
             )
+            r.strategies.sortedByDescending { it.test.returnPct }.forEach { st ->
+                report.append(
+                    "      ${if (st.id == r.selected) "*" else " "} ${st.id.name.padEnd(20)} val ${"%7.1f".format(st.validation.returnPct)}% (S ${"%5.2f".format(st.validation.sharpe)})" +
+                        "  test ${"%7.1f".format(st.test.returnPct)}% (S ${"%5.2f".format(st.test.sharpe)}, ${st.test.trades} tr, DD ${"%.1f".format(st.test.maxDrawdownPct)}%)\n",
+                )
+            }
+            r.exit?.let { e ->
+                report.append("      exit for ${r.selected}: TP ${e.takeProfitPct}% SL ${e.stopLossPct}% → test ${"%.1f".format(e.test.returnPct)}% vs ${"%.1f".format(e.testWithoutExits.returnPct)}% without\n")
+            }
             assertTrue(candles.size > 9_000)
         }
         File("build").mkdirs()
@@ -84,6 +93,10 @@ class LiveExchangesTest {
                     if (tf == Timeframe.H1) closes[ex] = c.last().close
                     report.append("OK   $ex ${tf.code}: last=${c.last()}\n")
                 }
+                val (_, book) = engine.orderBook("BTC/USDT", 20)
+                check(book.bestBid!! < book.bestAsk!!) { "$ex crossed book" }
+                check(book.bids.zipWithNext().all { (a, b) -> a.price > b.price } && book.asks.zipWithNext().all { (a, b) -> a.price < b.price }) { "$ex book order" }
+                report.append("OK   $ex book: bid ${book.bestBid} / ask ${book.bestAsk}, spread ${"%.4f".format(book.spreadPct)}%, ${book.bids.size}+${book.asks.size} levels\n")
                 val (t, _) = engine.tickers(LocalMarketEngine.DEFAULT_SYMBOLS)
                 report.append("OK   $ex tickers: " + t.joinToString { "${it.symbol}=${it.lastPrice} (${"%.2f".format(it.changePct24h)}%)" } + "\n")
             } catch (e: Throwable) {

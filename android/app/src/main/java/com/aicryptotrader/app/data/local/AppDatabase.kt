@@ -1,7 +1,10 @@
 package com.aicryptotrader.app.data.local
 
 import android.content.Context
+import androidx.room.ColumnInfo
 import androidx.room.Dao
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.room.Database
 import androidx.room.Entity
 import androidx.room.Insert
@@ -157,6 +160,10 @@ data class SignalEventEntity(
     val price: Double,
     val candleTime: Long,
     val createdAt: Long,
+    /** Why the signal fired (indicator values / model contributions), one reason per line. */
+    @ColumnInfo(defaultValue = "") val reason: String = "",
+    /** StrategyId that produced it. */
+    @ColumnInfo(defaultValue = "ML") val strategy: String = "ML",
 )
 
 @Dao
@@ -195,7 +202,78 @@ interface SignalDao {
 data class WalletEntity(val id: Int = 1, val cash: Double, val initialBalance: Double, val createdAt: Long)
 
 @Entity(tableName = "positions", primaryKeys = ["symbol"])
-data class PositionEntity(val symbol: String, val quantity: Double, val avgPrice: Double)
+data class PositionEntity(
+    val symbol: String,
+    val quantity: Double,
+    val avgPrice: Double,
+    /** When the position was first opened (0 for positions from before V1.2). */
+    @ColumnInfo(defaultValue = "0") val openedAt: Long = 0,
+)
+
+/**
+ * Virtual conditional order. Types: LIMIT_BUY (price ≤ trigger), LIMIT_SELL / TAKE_PROFIT
+ * (price ≥ trigger), STOP_LOSS (price ≤ trigger). Fills at the market price seen when the
+ * trigger is detected, so a gap can fill worse than the trigger, as with real stop orders.
+ */
+@Entity(tableName = "pending_orders")
+data class PendingOrderEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val symbol: String,
+    val type: String,
+    val triggerPrice: Double,
+    /** USDT to spend (LIMIT_BUY). */
+    val amountUsdt: Double,
+    /** Share of the position to sell (sell-side orders). */
+    val fraction: Double,
+    /** OPEN, FILLED, CANCELLED or FAILED. */
+    val status: String,
+    val createdAt: Long,
+    val closedAt: Long,
+    val tradeId: Long,
+    val note: String,
+    /**
+     * For STOP_LOSS / TAKE_PROFIT set as a percentage: net loss/profit % after both fees,
+     * relative to the position's average cost. The trigger follows the average cost when
+     * more is bought. 0 = fixed trigger price.
+     */
+    val percent: Double = 0.0,
+)
+
+@Entity(tableName = "equity_snapshots", primaryKeys = ["time"])
+data class EquitySnapshotEntity(val time: Long, val value: Double)
+
+@Dao
+interface OrderDao {
+    @Insert
+    suspend fun insert(o: PendingOrderEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun update(o: PendingOrderEntity)
+
+    @Query("SELECT * FROM pending_orders WHERE status = 'OPEN' ORDER BY createdAt")
+    suspend fun open(): List<PendingOrderEntity>
+
+    @Query("SELECT * FROM pending_orders WHERE id = :id")
+    suspend fun byId(id: Long): PendingOrderEntity?
+
+    @Query("SELECT * FROM pending_orders ORDER BY CASE status WHEN 'OPEN' THEN 0 ELSE 1 END, createdAt DESC LIMIT :limit")
+    fun observe(limit: Int): Flow<List<PendingOrderEntity>>
+
+    @Query("DELETE FROM pending_orders")
+    suspend fun clear()
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun addSnapshot(s: EquitySnapshotEntity)
+
+    @Query("SELECT MAX(time) FROM equity_snapshots")
+    suspend fun lastSnapshotTime(): Long?
+
+    @Query("SELECT * FROM equity_snapshots WHERE time >= :since ORDER BY time")
+    fun observeSnapshots(since: Long): Flow<List<EquitySnapshotEntity>>
+
+    @Query("DELETE FROM equity_snapshots")
+    suspend fun clearSnapshots()
+}
 
 @Entity(tableName = "trades")
 data class TradeEntity(
@@ -229,6 +307,9 @@ interface PortfolioDao {
     @Query("SELECT * FROM positions ORDER BY symbol")
     fun observePositions(): Flow<List<PositionEntity>>
 
+    @Query("SELECT * FROM positions")
+    suspend fun allPositions(): List<PositionEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun savePosition(p: PositionEntity)
 
@@ -256,8 +337,9 @@ interface PortfolioDao {
         TickerEntity::class, CandleEntity::class, EngineCandleEntity::class,
         ModelEntity::class, SignalStateEntity::class, SignalEventEntity::class,
         WalletEntity::class, PositionEntity::class, TradeEntity::class,
+        PendingOrderEntity::class, EquitySnapshotEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -266,15 +348,38 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun engineCandleDao(): EngineCandleDao
     abstract fun signalDao(): SignalDao
     abstract fun portfolioDao(): PortfolioDao
+    abstract fun orderDao(): OrderDao
 
     companion object {
         fun build(context: Context, inMemory: Boolean = false): AppDatabase =
             if (inMemory) {
                 Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
             } else {
-                Room.databaseBuilder(context, AppDatabase::class.java, "market_cache.db")
+                Room.databaseBuilder(context, AppDatabase::class.java, DB_NAME)
+                    .addMigrations(MIGRATION_4_5)
+                    // Only caches existed before V1.1 (v1–v3): those versions are simply rebuilt.
                     .fallbackToDestructiveMigration()
                     .build()
             }
+
+        const val DB_NAME = "market_cache.db"
+
+        /** V1.1 → V1.2: keeps the virtual portfolio, trades and trained models. */
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `positions` ADD COLUMN `openedAt` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `signal_events` ADD COLUMN `reason` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `signal_events` ADD COLUMN `strategy` TEXT NOT NULL DEFAULT 'ML'")
+                // Signal state now stores the strategy's stance (LONG/FLAT) instead of BUY/SELL/HOLD.
+                db.execSQL("DELETE FROM `signal_state`")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `pending_orders` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`symbol` TEXT NOT NULL, `type` TEXT NOT NULL, `triggerPrice` REAL NOT NULL, `amountUsdt` REAL NOT NULL, " +
+                        "`fraction` REAL NOT NULL, `status` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `closedAt` INTEGER NOT NULL, " +
+                        "`tradeId` INTEGER NOT NULL, `note` TEXT NOT NULL, `percent` REAL NOT NULL)",
+                )
+                db.execSQL("CREATE TABLE IF NOT EXISTS `equity_snapshots` (`time` INTEGER NOT NULL, `value` REAL NOT NULL, PRIMARY KEY(`time`))")
+            }
+        }
     }
 }

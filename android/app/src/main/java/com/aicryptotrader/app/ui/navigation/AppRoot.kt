@@ -206,7 +206,7 @@ private fun AppNavHost(c: AppContainer, nav: NavHostController, padding: Padding
         }
         composable(Routes.PORTFOLIO) {
             val vm: PortfolioViewModel = viewModel(factory = viewModelFactory {
-                initializer { PortfolioViewModel(c.portfolioRepository, c.marketRepository, c.settingsRepository) }
+                initializer { PortfolioViewModel(c.portfolioRepository, c.orderRepository, c.marketRepository, c.engine, c.settingsRepository) }
             })
             PortfolioScreen(vm, contentPadding = padding)
         }
