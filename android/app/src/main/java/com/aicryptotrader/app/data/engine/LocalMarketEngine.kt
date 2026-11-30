@@ -147,6 +147,9 @@ class LocalMarketEngine(
     }
 
     suspend fun tickers(symbols: List<String>): Pair<List<Ticker>, MarketTrend> {
+        // Always contact Binance once per refresh so connection loss is detected
+        // even when no new candle has closed since the last sync.
+        clockSyncedAt = 0L
         val now = serverNow()
         val out = symbols.map { symbol ->
             sync(symbol, Timeframe.M1, PER_DAY_1M)

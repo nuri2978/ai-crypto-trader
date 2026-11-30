@@ -80,6 +80,17 @@ class AppUiTest {
         compose.waitForIdle()
     }
 
+    /** waitUntil that, on timeout, reports the requests seen and any error text on screen. */
+    private fun waitOrDump(what: String, timeoutMs: Long = 15_000, cond: () -> Boolean) {
+        try {
+            compose.waitUntil(timeoutMs, cond)
+        } catch (e: Throwable) {
+            val texts = compose.onAllNodes(hasText("", substring = true), useUnmergedTree = true).fetchSemanticsNodes()
+                .flatMap { n -> n.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Text).orEmpty().map { it.text } }
+            throw AssertionError("Timeout waiting for $what\nrequests=${backend.requests.takeLast(25)}\nscreen=${texts.take(60)}", e)
+        }
+    }
+
     private fun scrollDashboardTop() {
         runCatching { compose.onNodeWithTag("dashboard_list").performScrollToIndex(0) }
         compose.waitForIdle()
@@ -87,7 +98,7 @@ class AppUiTest {
 
     /** Waits for a node at the top of the dashboard (banners), scrolling up while waiting. */
     private fun waitTopTag(tag: String, timeoutMs: Long = 15_000) =
-        compose.waitUntil(timeoutMs) {
+        waitOrDump("top tag $tag", timeoutMs) {
             runCatching { compose.onNodeWithTag("dashboard_list").performScrollToIndex(0) }
             compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty()
         }
@@ -147,7 +158,7 @@ class AppUiTest {
         // Let the periodic refresh (15 s default) fire.
         shadowOf(Looper.getMainLooper()).idleFor(16, TimeUnit.SECONDS)
         waitTopTag("connection_banner")
-        compose.onNodeWithText("Backend bağlantısı kesildi").assertIsDisplayed()
+        compose.onNodeWithText("Veri kaynağına bağlanılamıyor").assertIsDisplayed()
         waitTopTag("stale_banner") // cached prices remain visible with last update time
         waitCoin("BTC")
 
@@ -203,7 +214,7 @@ class AppUiTest {
         waitTag("candle_chart")
         for (tf in listOf("5m", "4h", "1d")) {
             clickChip("tf_", tf)
-            compose.waitUntil(15_000) { backend.klineRequests().any { it.contains("ETHUSDT") && it.contains("interval=$tf") } }
+            waitOrDump("kline ETH $tf") { backend.klineRequests().any { it.contains("ETHUSDT") && it.contains("interval=$tf") } }
             waitTag("candle_chart")
         }
         compose.onNodeWithTag("back").performClick()
