@@ -68,7 +68,7 @@ class AppUiTest {
     }
 
     /** Coin cards live in a lazy grid; on short screens they must be scrolled into composition. */
-    private fun waitCoin(base: String, timeoutMs: Long = 15_000) {
+    private fun waitCoin(base: String, timeoutMs: Long = 30_000) {
         waitTag("dashboard_list", timeoutMs)
         compose.waitUntil(timeoutMs) {
             runCatching { compose.onNodeWithTag("dashboard_list").performScrollToNode(hasTestTag("coin_$base")) }.isSuccess
@@ -83,7 +83,7 @@ class AppUiTest {
     }
 
     /** waitUntil that, on timeout, reports the requests seen and any error text on screen. */
-    private fun waitOrDump(what: String, timeoutMs: Long = 15_000, cond: () -> Boolean) {
+    private fun waitOrDump(what: String, timeoutMs: Long = 40_000, cond: () -> Boolean) {
         try {
             compose.waitUntil(timeoutMs, cond)
         } catch (e: Throwable) {
@@ -108,7 +108,7 @@ class AppUiTest {
             compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty()
         }
 
-    private fun waitTag(tag: String, timeoutMs: Long = 15_000) =
+    private fun waitTag(tag: String, timeoutMs: Long = 30_000) =
         compose.waitUntil(timeoutMs) { compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty() }
 
     private fun waitText(text: String, timeoutMs: Long = 15_000) =

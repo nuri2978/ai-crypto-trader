@@ -48,7 +48,7 @@ class FakeBackend {
                 }
             }
         }
-        server.start()
+        server.start(java.net.InetAddress.getByName("127.0.0.1"), 0)
         return this
     }
 
