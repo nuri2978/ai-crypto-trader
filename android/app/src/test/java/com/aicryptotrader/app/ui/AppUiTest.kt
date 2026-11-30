@@ -10,6 +10,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
@@ -54,7 +55,15 @@ class AppUiTest {
 
     private fun launch() {
         scenario = ActivityScenario.launch(MainActivity::class.java)
-        waitTag("coin_BTC")
+        waitCoin("BTC")
+    }
+
+    /** Coin cards live in a lazy grid; on short screens they must be scrolled into composition. */
+    private fun waitCoin(base: String, timeoutMs: Long = 15_000) {
+        waitTag("dashboard_list", timeoutMs)
+        compose.waitUntil(timeoutMs) {
+            runCatching { compose.onNodeWithTag("dashboard_list").performScrollToNode(hasTestTag("coin_$base")) }.isSuccess
+        }
     }
 
     private fun waitTag(tag: String, timeoutMs: Long = 15_000) =
@@ -65,18 +74,18 @@ class AppUiTest {
 
     @Test fun appStartsAndDashboardShowsLivePrices() {
         launch()
-        compose.onNodeWithTag("coin_BTC").assertIsDisplayed()
         compose.onNodeWithText("$95.000,00").assertIsDisplayed()
         compose.onNodeWithText("Bitcoin").assertIsDisplayed()
         compose.onNodeWithText("+2,50%").assertIsDisplayed()
         compose.onNodeWithText("Bağlı").assertIsDisplayed()
         compose.onNodeWithText("Yükseliş").assertIsDisplayed()
         compose.onNodeWithTag("last_update").assertIsDisplayed()
-        waitTag("coin_SOL")
+        waitCoin("SOL")
     }
 
     @Test fun coinDetailChartZoomPanAndTimeframes() {
         launch()
+        waitCoin("ETH")
         compose.onNodeWithTag("coin_ETH").performClick()
         waitTag("candle_chart")
         compose.onNodeWithTag("ohlcv_card").performScrollTo().assertIsDisplayed()
@@ -90,7 +99,7 @@ class AppUiTest {
             waitTag("candle_chart")
         }
         compose.onNodeWithTag("back").performClick()
-        waitTag("coin_BTC")
+        waitCoin("BTC")
     }
 
     @Test fun technicalAnalysisScreenShowsIndicators() {
@@ -113,7 +122,7 @@ class AppUiTest {
         waitTag("connection_banner")
         compose.onNodeWithText("Backend bağlantısı kesildi").assertIsDisplayed()
         waitTag("stale_banner") // cached prices remain visible with last update time
-        compose.onNodeWithTag("coin_BTC").assertIsDisplayed()
+        waitCoin("BTC")
 
         backend.online = true
         // Automatic back-off retry (2 s) reconnects without user action.
@@ -128,7 +137,7 @@ class AppUiTest {
         waitTag("connection_banner")
         backend.online = true
         compose.onNodeWithText("Yeniden dene").performClick()
-        waitTag("coin_BTC")
+        waitCoin("BTC")
     }
 
     @Test fun settingsValidationAndConnectionTest() {
@@ -167,13 +176,13 @@ class AppUiTest {
         compose.onNodeWithTag("coin_BTC").performClick()
         waitTag("candle_chart")
         compose.onNodeWithTag("back").performClick()
-        waitTag("coin_BTC")
+        waitCoin("BTC")
         compose.onNodeWithTag("nav_analysis").performClick()
         waitTag("indicator_summary")
         compose.onNodeWithTag("nav_settings").performClick()
         waitTag("settings_screen")
         compose.onNodeWithTag("nav_dashboard").performClick()
-        waitTag("coin_BTC")
+        waitCoin("BTC")
         assertTrue(backend.requests.isNotEmpty())
     }
 }

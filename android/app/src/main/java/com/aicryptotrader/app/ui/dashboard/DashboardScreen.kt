@@ -80,7 +80,7 @@ fun DashboardScreen(
             return@PullToRefreshBox
         }
         LazyVerticalGrid(
-            columns = GridCells.Adaptive(160.dp),
+            columns = GridCells.Adaptive(140.dp),
             modifier = Modifier.fillMaxSize().testTag("dashboard_list"),
             contentPadding = PaddingValues(12.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
