@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">AI Crypto Trader</string>
+
+    <!-- Navigation -->
+    <string name="nav_dashboard">Panel</string>
+    <string name="nav_analysis">Teknik Analiz</string>
+    <string name="nav_settings">Ayarlar</string>
+    <string name="back">Geri</string>
+
+    <!-- Dashboard -->
+    <string name="backend">Backend</string>
+    <string name="conn_connected">Bağlı</string>
+    <string name="conn_connecting">Bağlanıyor…</string>
+    <string name="conn_disconnected">Bağlantı yok</string>
+    <string name="tracked_pairs">İzlenen parite</string>
+    <string name="market_status">Piyasa durumu</string>
+    <string name="trend_bullish">Yükseliş</string>
+    <string name="trend_bearish">Düşüş</string>
+    <string name="trend_neutral">Yatay</string>
+    <string name="last_update">Son güncelleme</string>
+    <string name="high_24h">24s en yüksek</string>
+    <string name="low_24h">24s en düşük</string>
+    <string name="volume_24h">24s hacim</string>
+    <string name="open_settings">Ayarlara git</string>
+
+    <!-- Banners / errors -->
+    <string name="backend_disconnected">Backend bağlantısı kesildi</string>
+    <string name="retry_in">%1$d sn sonra yeniden denenecek</string>
+    <string name="retry_now">Yeniden dene</string>
+    <string name="stale_data">Veriler güncel değil · son güncelleme %1$s (%2$s)</string>
+    <string name="err_timeout">Zaman aşımı: backend yanıt vermiyor</string>
+    <string name="err_unreachable">Backend\'e ulaşılamıyor. IP/port ve ağ bağlantısını kontrol edin.</string>
+    <string name="err_invalid_url">Geçersiz backend adresi</string>
+    <string name="err_http">Backend hatası (HTTP %1$d)</string>
+    <string name="err_invalid_response">Backend yanıtı geçersiz veya beklenmeyen formatta</string>
+    <string name="err_no_data">Henüz veri yok. Backend veri indiriyor olabilir.</string>
+    <string name="err_unknown">Beklenmeyen hata (%1$s)</string>
+    <string name="error_short">Hata</string>
+
+    <!-- Detail -->
+    <string name="change_24h_short">24s</string>
+    <string name="chart_hint">İki parmakla yakınlaştır · sürükleyerek kaydır · mum seçmek için dokun · sıfırlamak için çift dokun</string>
+    <string name="candle_title">%1$s mum · %2$s</string>
+    <string name="open">Açılış</string>
+    <string name="high">En yüksek</string>
+    <string name="low">En düşük</string>
+    <string name="close">Kapanış</string>
+    <string name="volume">Hacim</string>
+    <string name="candle_change">Mum değişimi</string>
+    <string name="open_analysis">Teknik analizi aç</string>
+
+    <!-- Analysis -->
+    <string name="price_chart">Fiyat · EMA · Bollinger</string>
+    <string name="signal">Sinyal</string>
+    <string name="indicator_summary">Gösterge özeti (son kapanmış mum)</string>
+    <string name="rsi_overbought">Aşırı alım</string>
+    <string name="rsi_oversold">Aşırı satım</string>
+    <string name="neutral">Nötr</string>
+    <string name="momentum_up">Pozitif momentum</string>
+    <string name="momentum_down">Negatif momentum</string>
+    <string name="price_above">Fiyat üstünde</string>
+    <string name="price_below">Fiyat altında</string>
+    <string name="bollinger">Bollinger</string>
+    <string name="not_enough_data">Yetersiz veri</string>
+    <string name="analysis_disclaimer">Göstergeler yalnızca kapanmış mumlardan hesaplanır ve bilgi amaçlıdır; yatırım tavsiyesi değildir. Bu sürüm alım/satım işlemi yapmaz.</string>
+
+    <!-- Settings -->
+    <string name="backend_connection">Backend bağlantısı</string>
+    <string name="backend_ip">Backend IP adresi</string>
+    <string name="backend_port">Port</string>
+    <string name="invalid_host">Geçerli bir IPv4 adresi veya sunucu adı girin</string>
+    <string name="invalid_port">Port 1–65535 arasında olmalı</string>
+    <string name="use_emulator">Android Emulator adresini kullan (10.0.2.2)</string>
+    <string name="test_connection">Bağlantıyı test et</string>
+    <string name="save">Kaydet</string>
+    <string name="saved">Kaydedildi. Veriler yeni adresten yükleniyor.</string>
+    <string name="testing">Test ediliyor…</string>
+    <string name="test_ok">Bağlantı başarılı · %1$d ms · sürüm %2$s · veritabanı %3$s · borsa %4$s · %5$s</string>
+    <string name="test_failed">Bağlantı başarısız: %1$s</string>
+    <string name="auto_refresh">Otomatik yenileme süresi</string>
+    <string name="theme">Tema</string>
+    <string name="theme_dark">Koyu</string>
+    <string name="theme_light">Açık</string>
+    <string name="theme_system">Sistem</string>
+    <string name="about">Uygulama hakkında</string>
+    <string name="about_version">AI Crypto Trader Android · sürüm %1$s</string>
+    <string name="about_text">V1.0 yalnızca piyasa verilerini izler: Binance BTC/USDT, ETH/USDT ve SOL/USDT kapanmış mum verileri, kendi FastAPI Market Data Engine backend\'inizden alınır. Uygulama gerçek para ile işlem yapmaz, otomatik alım/satım yapmaz ve borsa API anahtarı saklamaz.</string>
+</resources>

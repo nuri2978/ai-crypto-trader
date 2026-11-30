@@ -1,0 +1,99 @@
+package com.aicryptotrader.app.data.settings
+
+import android.os.Build
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+
+enum class ThemeMode { DARK, LIGHT, SYSTEM }
+
+data class AppSettings(
+    val host: String,
+    val port: Int,
+    val refreshSeconds: Int,
+    val theme: ThemeMode,
+) {
+    val baseUrl: String get() = BackendAddress.baseUrl(host, port)
+
+    companion object {
+        const val DEFAULT_PORT = 8000
+        const val DEFAULT_LAN_HOST = "192.168.1.100"
+        const val EMULATOR_HOST = "10.0.2.2"
+        const val DEFAULT_REFRESH = 15
+        val REFRESH_OPTIONS = listOf(5, 10, 15, 30, 60)
+    }
+}
+
+/** Validation and URL building for user-entered backend addresses. */
+object BackendAddress {
+    private val ipv4 = Regex("""^((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$""")
+    private val hostname = Regex("""^(?=.{1,253}$)([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)(\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$""")
+
+    /** Accepts an IPv4 address or host name; strips a pasted "http://" prefix and trailing slash. */
+    fun normalizeHost(raw: String): String =
+        raw.trim().removePrefix("http://").removePrefix("https://").trimEnd('/')
+
+    fun isValidHost(raw: String): Boolean {
+        val h = normalizeHost(raw)
+        if (h.isEmpty()) return false
+        val looksNumeric = h.all { it.isDigit() || it == '.' }
+        return if (looksNumeric) ipv4.matches(h) else hostname.matches(h)
+    }
+
+    fun isValidPort(port: Int?): Boolean = port != null && port in 1..65535
+
+    fun baseUrl(host: String, port: Int): String = "http://${normalizeHost(host)}:$port/"
+}
+
+class SettingsRepository(private val dataStore: DataStore<Preferences>) {
+    private object Keys {
+        val HOST = stringPreferencesKey("host")
+        val PORT = intPreferencesKey("port")
+        val REFRESH = intPreferencesKey("refresh_seconds")
+        val THEME = stringPreferencesKey("theme")
+    }
+
+    private val defaultHost: String = if (isEmulator()) AppSettings.EMULATOR_HOST else AppSettings.DEFAULT_LAN_HOST
+
+    val settings: Flow<AppSettings> = dataStore.data.map { p ->
+        AppSettings(
+            host = p[Keys.HOST] ?: defaultHost,
+            port = p[Keys.PORT] ?: AppSettings.DEFAULT_PORT,
+            refreshSeconds = p[Keys.REFRESH] ?: AppSettings.DEFAULT_REFRESH,
+            theme = p[Keys.THEME]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() } ?: ThemeMode.DARK,
+        )
+    }.distinctUntilChanged()
+
+    suspend fun current(): AppSettings = settings.first()
+
+    suspend fun setBackend(host: String, port: Int) {
+        require(BackendAddress.isValidHost(host) && BackendAddress.isValidPort(port))
+        dataStore.edit {
+            it[Keys.HOST] = BackendAddress.normalizeHost(host)
+            it[Keys.PORT] = port
+        }
+    }
+
+    suspend fun setRefreshSeconds(sec: Int) {
+        dataStore.edit { it[Keys.REFRESH] = sec.coerceIn(5, 300) }
+    }
+
+    suspend fun setTheme(mode: ThemeMode) {
+        dataStore.edit { it[Keys.THEME] = mode.name }
+    }
+
+    private fun isEmulator(): Boolean =
+        Build.FINGERPRINT.startsWith("generic") ||
+            Build.FINGERPRINT.contains("emulator") ||
+            Build.MODEL.contains("Emulator") ||
+            Build.MODEL.contains("Android SDK built for") ||
+            Build.PRODUCT.contains("sdk_gphone") ||
+            Build.HARDWARE.contains("ranchu") ||
+            Build.HARDWARE.contains("goldfish")
+}

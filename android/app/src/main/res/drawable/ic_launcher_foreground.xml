@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 108dp adaptive icon: three candlesticks (red, green, green) inside the safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:strokeColor="@color/ic_red" android:strokeWidth="2" android:pathData="M38,36 L38,72" />
+    <path android:fillColor="@color/ic_red" android:pathData="M34,44 h8 v18 h-8 z" />
+    <path android:strokeColor="@color/ic_green" android:strokeWidth="2" android:pathData="M54,32 L54,70" />
+    <path android:fillColor="@color/ic_green" android:pathData="M50,40 h8 v22 h-8 z" />
+    <path android:strokeColor="@color/ic_green" android:strokeWidth="2" android:pathData="M70,30 L70,62" />
+    <path android:fillColor="@color/ic_green" android:pathData="M66,34 h8 v20 h-8 z" />
+    <path android:strokeColor="@color/ic_blue" android:strokeWidth="2.5" android:strokeLineCap="round"
+        android:pathData="M30,74 L46,62 L60,58 L78,40" />
+</vector>

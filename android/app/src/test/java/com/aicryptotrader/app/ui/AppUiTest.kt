@@ -1,0 +1,179 @@
+package com.aicryptotrader.app.ui
+
+import android.os.Looper
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.pinch
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
+import androidx.compose.ui.geometry.Offset
+import androidx.test.core.app.ActivityScenario
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.aicryptotrader.app.AiCryptoApp
+import com.aicryptotrader.app.FakeBackend
+import com.aicryptotrader.app.MainActivity
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import java.util.concurrent.TimeUnit
+
+@OptIn(ExperimentalTestApi::class)
+@RunWith(AndroidJUnit4::class)
+class AppUiTest {
+    @get:Rule val compose = createEmptyComposeRule()
+
+    private lateinit var backend: FakeBackend
+    private var scenario: ActivityScenario<MainActivity>? = null
+
+    @Before fun setUp() {
+        backend = FakeBackend().start()
+        val app = ApplicationProvider.getApplicationContext<AiCryptoApp>()
+        runBlocking { app.container.settingsRepository.setBackend(backend.host, backend.port) }
+    }
+
+    @After fun tearDown() {
+        scenario?.close()
+        backend.shutdown()
+    }
+
+    private fun launch() {
+        scenario = ActivityScenario.launch(MainActivity::class.java)
+        waitTag("coin_BTC")
+    }
+
+    private fun waitTag(tag: String, timeoutMs: Long = 15_000) =
+        compose.waitUntil(timeoutMs) { compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty() }
+
+    private fun waitText(text: String, timeoutMs: Long = 15_000) =
+        compose.waitUntil(timeoutMs) { compose.onAllNodes(hasText(text, substring = true)).fetchSemanticsNodes().isNotEmpty() }
+
+    @Test fun appStartsAndDashboardShowsLivePrices() {
+        launch()
+        compose.onNodeWithTag("coin_BTC").assertIsDisplayed()
+        compose.onNodeWithText("$95.000,00").assertIsDisplayed()
+        compose.onNodeWithText("Bitcoin").assertIsDisplayed()
+        compose.onNodeWithText("+2,50%").assertIsDisplayed()
+        compose.onNodeWithText("Bağlı").assertIsDisplayed()
+        compose.onNodeWithText("Yükseliş").assertIsDisplayed()
+        compose.onNodeWithTag("last_update").assertIsDisplayed()
+        waitTag("coin_SOL")
+    }
+
+    @Test fun coinDetailChartZoomPanAndTimeframes() {
+        launch()
+        compose.onNodeWithTag("coin_ETH").performClick()
+        waitTag("candle_chart")
+        compose.onNodeWithTag("ohlcv_card").performScrollTo().assertIsDisplayed()
+        val chart = compose.onNodeWithTag("candle_chart")
+        chart.performTouchInput { pinch(center - Offset(40f, 0f), center - Offset(150f, 0f), center + Offset(40f, 0f), center + Offset(150f, 0f)) }
+        chart.performTouchInput { swipeRight() }
+        chart.performTouchInput { swipeLeft() }
+        for (tf in listOf("1m", "5m", "15m", "4h", "1d", "1h")) {
+            compose.onNodeWithTag("tf_$tf").performClick()
+            compose.waitUntil(10_000) { backend.requests.any { it.contains("ETH") && it.contains("timeframe=$tf") } }
+            waitTag("candle_chart")
+        }
+        compose.onNodeWithTag("back").performClick()
+        waitTag("coin_BTC")
+    }
+
+    @Test fun technicalAnalysisScreenShowsIndicators() {
+        launch()
+        compose.onNodeWithTag("nav_analysis").performClick()
+        waitTag("indicator_summary")
+        compose.onNodeWithText("RSI (14)", useUnmergedTree = true)
+        compose.onNodeWithTag("rsi_chart").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("macd_chart").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("sym_SOL/USDT").performScrollTo().performClick()
+        compose.waitUntil(10_000) { backend.requests.any { it.contains("SOL") && it.contains("limit=500") } }
+        waitTag("indicator_summary")
+    }
+
+    @Test fun connectionLossShowsErrorAndAutoReconnects() {
+        launch()
+        backend.online = false
+        // Let the periodic refresh (15 s default) fire.
+        shadowOf(Looper.getMainLooper()).idleFor(16, TimeUnit.SECONDS)
+        waitTag("connection_banner")
+        compose.onNodeWithText("Backend bağlantısı kesildi").assertIsDisplayed()
+        waitTag("stale_banner") // cached prices remain visible with last update time
+        compose.onNodeWithTag("coin_BTC").assertIsDisplayed()
+
+        backend.online = true
+        // Automatic back-off retry (2 s) reconnects without user action.
+        repeat(5) { shadowOf(Looper.getMainLooper()).idleFor(1, TimeUnit.SECONDS); compose.waitForIdle() }
+        compose.waitUntil(15_000) { compose.onAllNodes(hasTestTag("connection_banner")).fetchSemanticsNodes().isEmpty() }
+        compose.onNodeWithText("Bağlı").assertIsDisplayed()
+    }
+
+    @Test fun manualRetryAfterDisconnect() {
+        backend.online = false
+        scenario = ActivityScenario.launch(MainActivity::class.java)
+        waitTag("connection_banner")
+        backend.online = true
+        compose.onNodeWithText("Yeniden dene").performClick()
+        waitTag("coin_BTC")
+    }
+
+    @Test fun settingsValidationAndConnectionTest() {
+        launch()
+        compose.onNodeWithTag("nav_settings").performClick()
+        waitTag("host_field")
+        compose.onNodeWithTag("host_field").performTextReplacement("300.1.1.1")
+        waitText("Geçerli bir IPv4")
+        compose.onNodeWithTag("host_field").performTextReplacement(backend.host)
+        compose.onNodeWithTag("port_field").performTextReplacement(backend.port.toString())
+        compose.onNodeWithTag("test_button").performClick()
+        waitTag("test_result_ok")
+        compose.onNodeWithTag("port_field").performTextReplacement("1")
+        compose.onNodeWithTag("test_button").performClick()
+        waitTag("test_result_fail")
+        compose.onNodeWithTag("theme_LIGHT").performScrollTo().performClick()
+        compose.onNodeWithTag("refresh_30 sn").performScrollTo().performClick()
+    }
+
+    @Config(qualifiers = "w320dp-h568dp")
+    @Test fun smallPhone() = smokeAllScreens()
+
+    @Config(qualifiers = "w411dp-h891dp-xxhdpi")
+    @Test fun largePhone() = smokeAllScreens()
+
+    @Config(qualifiers = "w891dp-h411dp-land")
+    @Test fun phoneLandscape() = smokeAllScreens(expectRail = true)
+
+    @Config(qualifiers = "w800dp-h1280dp-xlarge")
+    @Test fun tablet() = smokeAllScreens(expectRail = true)
+
+    private fun smokeAllScreens(expectRail: Boolean = false) {
+        launch()
+        if (expectRail) compose.onNodeWithTag("nav_rail").assertIsDisplayed()
+        compose.onNodeWithTag("coin_BTC").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("coin_BTC").performClick()
+        waitTag("candle_chart")
+        compose.onNodeWithTag("back").performClick()
+        waitTag("coin_BTC")
+        compose.onNodeWithTag("nav_analysis").performClick()
+        waitTag("indicator_summary")
+        compose.onNodeWithTag("nav_settings").performClick()
+        waitTag("settings_screen")
+        compose.onNodeWithTag("nav_dashboard").performClick()
+        waitTag("coin_BTC")
+        assertTrue(backend.requests.isNotEmpty())
+    }
+}

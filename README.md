@@ -1,0 +1,109 @@
+# AI Crypto Trader – V1.0 (Android + Market Data Engine)
+
+V1.0 yalnızca **piyasa verilerini izler**. Gerçek para ile işlem yapmaz, otomatik alım/satım yapmaz, borsa API anahtarı/secret saklamaz.
+
+```
+ai-crypto-trader/
+├── backend/            FastAPI + CCXT + PostgreSQL Market Data Engine (Android uyumlu REST API)
+├── android/            Kotlin · Jetpack Compose · Material 3 · MVVM · Retrofit · Room · Navigation
+└── .github/workflows/  CI: backend testleri + Android testleri + release APK
+```
+
+## 1. Backend
+
+### Kurulum
+
+```bash
+cd backend
+python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+```
+
+PostgreSQL veritabanı oluşturun ve adresi ortam değişkeniyle verin:
+
+```bash
+export DATABASE_URL="postgresql+psycopg2://postgres:SIFRE@localhost:5432/ai_crypto_trader"
+uvicorn app.main:app --host 0.0.0.0 --port 8000
+```
+
+`--host 0.0.0.0` zorunludur; aksi halde telefon backend'e erişemez. İlk açılışta her parite ve zaman aralığı için geçmiş mumlar indirilir (varsayılan 1000 mum), sonra her 30 sn'de bir yeni **kapanmış** mumlar eklenir.
+
+| Ortam değişkeni | Varsayılan | Açıklama |
+|---|---|---|
+| `DATABASE_URL` | `postgresql+psycopg2://postgres:postgres@localhost:5432/ai_crypto_trader` | SQLAlchemy adresi |
+| `EXCHANGE_ID` | `binance` | CCXT borsa kimliği |
+| `SYMBOLS` | `BTC/USDT,ETH/USDT,SOL/USDT` | İzlenen pariteler |
+| `TIMEFRAMES` | `1m,5m,15m,1h,4h,1d` | Zaman aralıkları |
+| `BACKFILL_LIMIT` | `1000` | İlk indirmede mum sayısı |
+| `SYNC_INTERVAL_SEC` | `30` | Senkronizasyon aralığı |
+| `STALE_AFTER_SEC` | `180` | Bu süreden eski veri "güncel değil" işaretlenir |
+
+Binance verileri herkese açık uç noktalardan alınır; API anahtarı gerekmez ve kodda yoktur.
+
+**Binance/PostgreSQL olmadan deneme:** `python run_demo.py` → SQLite + deterministik çevrimdışı borsa ile aynı API'yi 8000 portunda sunar.
+
+**Testler:** `python -m pytest -q`
+
+### REST API (`/api/v1`)
+
+| Endpoint | Açıklama |
+|---|---|
+| `GET /health` | Backend, veritabanı, borsa ve motor durumu |
+| `GET /symbols` | Pariteler ve zaman aralıkları |
+| `GET /tickers` | Parite başına son fiyat, 24s açılış/en yüksek/en düşük/değişim/hacim, `is_stale`, piyasa eğilimi (`bullish`/`bearish`/`neutral`) |
+| `GET /candles?symbol=BTC/USDT&timeframe=1h&limit=300` | Yalnızca kapanmış OHLCV mumları (`t,o,h,l,c,v`; `t` = açılış zamanı, UTC ms). `BTCUSDT`, `BTC-USDT` de kabul edilir. `limit` ≤ 1000 |
+
+24s istatistikleri 1m kapanmış mumlardan kayan 24 saatlik pencere ile hesaplanır. Açık (oluşmakta olan) mum hiçbir zaman saklanmaz veya döndürülmez.
+
+**Mevcut backend'inize entegrasyon:** Kendi projeniz zaten aynı işleri yapıyorsa, yalnızca `app/api.py` içindeki yönlendiriciyi (`router`) mevcut FastAPI uygulamanıza `app.include_router(router)` ile ekleyin ve `request.app.state.store/engine/settings` erişimlerini kendi veri katmanınıza bağlayın. Android uygulaması yalnızca yukarıdaki dört endpoint'i ve JSON alan adlarını kullanır.
+
+## 2. Android uygulaması
+
+- **Min SDK** 26 (Android 8.0), **target/compile SDK** 35
+- Ekranlar: Panel (dashboard), Coin detay (Canvas mum grafiği, yakınlaştırma/kaydırma, 1m–1d), Teknik analiz (RSI 14, MACD 12/26/9, EMA 20/50/200, Bollinger 20/2), Ayarlar
+- Room ile yerel önbellek: backend erişilemezse son veriler "güncel değil" uyarısı ve son güncelleme zamanıyla gösterilir
+- Otomatik yenileme (5–60 sn) ve bağlantı koptuğunda üstel geri çekilmeli otomatik yeniden bağlanma (2, 4, 8, 16, 30 sn)
+- Tüm API yanıtları doğrulanır (pozitif/sonlu fiyatlar, H ≥ max(O,C), L ≤ min(O,C), tekrar eden/sırasız mumlar ayıklanır)
+- Koyu tema varsayılan; yeşil = yükseliş, kırmızı = düşüş, mavi = nötr; Türkçe arayüz ve sayı biçimi (95.123,45)
+- Telefon, yatay ekran ve tablet düzenleri (geniş ekranda yan gezinme çubuğu)
+
+### APK kurulumu
+
+1. `app-release.apk` dosyasını telefona kopyalayın.
+2. "Bilinmeyen kaynaklardan uygulama yükleme" iznini verin ve kurun.
+   Veya USB ile: `adb install -r app-release.apk`
+
+### Backend bağlantısı
+
+1. Telefon ve backend bilgisayarı **aynı Wi-Fi ağında** olmalı.
+2. Bilgisayarın yerel IP'sini bulun: Windows `ipconfig`, macOS/Linux `ip addr` / `ifconfig` (ör. `192.168.1.100`).
+3. Güvenlik duvarında TCP **8000** portuna gelen bağlantılara izin verin.
+4. Uygulamada **Ayarlar → Backend IP adresi / Port** girin → **Bağlantıyı test et** → **Kaydet**.
+5. Android Emulator'de "Android Emulator adresini kullan (10.0.2.2)" düğmesini kullanın (emülatörde ilk açılışta otomatik seçilir).
+
+Uygulamada internete açık bir adres veya API anahtarı gömülü değildir. Yerel ağda düz HTTP kullanıldığı için cleartext trafiğe izin verilmiştir; backend'i internete açacaksanız önüne HTTPS ters vekil (ör. Caddy/Nginx) koyun.
+
+### Kaynaktan derleme
+
+```bash
+cd android
+./gradlew testDebugUnitTest      # birim + Robolectric arayüz testleri
+./gradlew assembleRelease        # app/build/outputs/apk/release/app-release.apk
+```
+
+Gereksinimler: JDK 17+, Android SDK (platform 35, build-tools 35). `local.properties` içine `sdk.dir=...` yazın veya `ANDROID_HOME` ayarlayın.
+
+**İmzalama:** `android/keystore.properties` dosyası varsa (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`) release APK bu anahtarla imzalanır; yoksa debug anahtarıyla imzalanır (kurulabilir, ama Play Store için uygun değildir). Güncellemelerin mevcut kurulumun üzerine yüklenebilmesi için aynı anahtarı saklayın.
+
+### Mimari
+
+```
+com.aicryptotrader.app
+├── domain/        model (Candle, Ticker, Timeframe, AppError…) · indicators (saf Kotlin, birim testli)
+├── data/          remote (Retrofit + DTO + doğrulama) · local (Room) · settings (DataStore) · MarketRepository
+├── ui/            theme · components (Canvas grafikler, ortak kartlar) · common (Poller)
+│                  dashboard · detail · analysis · settings · navigation
+└── AppContainer   elle bağımlılık enjeksiyonu
+```
+
+Sonraki sürümler için genişleme noktaları: yeni özellikler (AI sinyalleri, sanal portföy, işlem geçmişi, risk yönetimi, SL/TP simülasyonu, alarm/bildirim) `domain/` altında kendi modelleri, `data/` altında kendi repository'leri ve `ui/` altında kendi ekranlarıyla eklenir; `AppContainer`'a kaydedilir ve `Routes`'a bir rota eklenir. Farklı borsalar backend tarafında `EXCHANGE_ID` / CCXT ile, uygulama tarafında `symbols` listesi backend'den geldiği için kod değişikliği olmadan desteklenir. Göstergeler `IndicatorSet` üzerinden tek noktadan hesaplandığı için sinyal motoru aynı verileri kullanabilir.
