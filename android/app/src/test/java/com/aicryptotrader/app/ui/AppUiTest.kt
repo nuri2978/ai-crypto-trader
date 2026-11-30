@@ -3,6 +3,8 @@ package com.aicryptotrader.app.ui
 import android.os.Looper
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -303,8 +305,8 @@ class AppUiTest {
         compose.onNodeWithTag("buy_button").performScrollTo().performClick()
         waitTag("order_rejected")
         compose.onNodeWithTag("reset_button").performScrollTo().performClick()
-        compose.onNodeWithTag("reset_balance_field").performTextReplacement("5000")
-        compose.onNodeWithTag("reset_confirm").performClick()
+        compose.onNodeWithTag("reset_balance_field").performScrollTo().performTextReplacement("5000")
+        compose.onNodeWithTag("reset_confirm").performScrollTo().performClick()
         waitText("5.000,00 USDT")
     }
 
@@ -319,8 +321,11 @@ class AppUiTest {
         compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag("muted_status")).fetchSemanticsNodes().isEmpty() }
         val s = runBlocking { ApplicationProvider.getApplicationContext<AiCryptoApp>().container.settingsRepository.current() }
         assertTrue(s.notifyMode == com.aicryptotrader.app.data.settings.NotifyMode.SILENT && s.snoozeUntil == 0L)
-        compose.onNodeWithTag("background_switch").performScrollTo().performClick()
-        compose.waitUntil(10_000) { runBlocking { !ApplicationProvider.getApplicationContext<AiCryptoApp>().container.settingsRepository.current().backgroundEnabled } }
+        compose.onNodeWithTag("background_switch").performScrollTo().assertIsOn().performClick()
+        waitOrDump("switch off") { compose.onNodeWithTag("background_switch").fetchSemanticsNode().config.getOrNull(SemanticsProperties.ToggleableState) == ToggleableState.Off }
+        waitOrDump("background setting saved") {
+            runBlocking { !ApplicationProvider.getApplicationContext<AiCryptoApp>().container.settingsRepository.current().backgroundEnabled }
+        }
     }
 
     @Config(qualifiers = "w320dp-h568dp")

@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -88,7 +87,27 @@ fun PortfolioScreen(viewModel: PortfolioViewModel, contentPadding: PaddingValues
                 LabelValue(stringResource(R.string.in_positions), Fmt.number(positionsValue))
                 LabelValue(stringResource(R.string.initial_balance), Fmt.number(initial))
             }
-            TextButton(onClick = { showReset = true }, modifier = Modifier.testTag("reset_button")) { Text(stringResource(R.string.reset_portfolio)) }
+            TextButton(onClick = { showReset = !showReset }, modifier = Modifier.testTag("reset_button")) { Text(stringResource(R.string.reset_portfolio)) }
+            if (showReset) {
+                // Inline instead of a dialog: stays in the same scrollable screen.
+                var balance by remember { mutableStateOf("10000") }
+                val value = balance.replace(',', '.').toDoubleOrNull()
+                Text(stringResource(R.string.reset_warning), style = MaterialTheme.typography.bodySmall, color = colors.warning)
+                OutlinedTextField(
+                    value = balance, onValueChange = { balance = it.filter { c -> c.isDigit() || c == '.' || c == ',' }.take(12) },
+                    label = { Text(stringResource(R.string.start_balance)) }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth().testTag("reset_balance_field"),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        enabled = value != null && value >= PortfolioRepository.MIN_ORDER_USDT,
+                        onClick = { viewModel.reset(value!!); showReset = false },
+                        modifier = Modifier.testTag("reset_confirm"),
+                    ) { Text(stringResource(R.string.reset)) }
+                    TextButton(onClick = { showReset = false }) { Text(stringResource(R.string.cancel)) }
+                }
+            }
         }
 
         SectionCard(Modifier.fillMaxWidth()) {
@@ -217,31 +236,4 @@ fun PortfolioScreen(viewModel: PortfolioViewModel, contentPadding: PaddingValues
         }
     }
 
-    if (showReset) {
-        var balance by remember { mutableStateOf("10000") }
-        val value = balance.replace(',', '.').toDoubleOrNull()
-        AlertDialog(
-            onDismissRequest = { showReset = false },
-            title = { Text(stringResource(R.string.reset_portfolio)) },
-            text = {
-                Column {
-                    Text(stringResource(R.string.reset_warning))
-                    OutlinedTextField(
-                        value = balance, onValueChange = { balance = it.filter { c -> c.isDigit() || c == '.' || c == ',' }.take(12) },
-                        label = { Text(stringResource(R.string.start_balance)) }, singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.testTag("reset_balance_field"),
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = value != null && value >= PortfolioRepository.MIN_ORDER_USDT,
-                    onClick = { viewModel.reset(value!!); showReset = false },
-                    modifier = Modifier.testTag("reset_confirm"),
-                ) { Text(stringResource(R.string.reset)) }
-            },
-            dismissButton = { TextButton(onClick = { showReset = false }) { Text(stringResource(R.string.cancel)) } },
-        )
-    }
 }
