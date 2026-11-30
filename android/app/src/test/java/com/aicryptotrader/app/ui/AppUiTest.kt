@@ -67,6 +67,13 @@ class AppUiTest {
         }
     }
 
+    /** Chip rows scroll horizontally inside a vertically scrolling screen: bring the row, then the chip, into view. */
+    private fun clickChip(prefix: String, value: String) {
+        compose.onNodeWithTag(prefix + "row").performScrollTo()
+        compose.onNodeWithTag(prefix + value).performScrollTo().performClick()
+        compose.waitForIdle()
+    }
+
     private fun scrollDashboardTop() {
         runCatching { compose.onNodeWithTag("dashboard_list").performScrollToIndex(0) }
         compose.waitForIdle()
@@ -108,7 +115,7 @@ class AppUiTest {
         chart.performTouchInput { swipeRight() }
         chart.performTouchInput { swipeLeft() }
         for (tf in listOf("1m", "5m", "15m", "4h", "1d", "1h")) {
-            compose.onNodeWithTag("tf_$tf").performScrollTo().performClick()
+            clickChip("tf_", tf)
             compose.waitUntil(10_000) { backend.requests.any { it.contains("ETH") && it.contains("timeframe=$tf") } }
             waitTag("candle_chart")
         }
@@ -123,7 +130,7 @@ class AppUiTest {
         compose.onNodeWithText("RSI (14)", useUnmergedTree = true)
         compose.onNodeWithTag("rsi_chart").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("macd_chart").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithTag("sym_SOL/USDT").performScrollTo().performClick()
+        clickChip("sym_", "SOL/USDT")
         compose.waitUntil(10_000) { backend.requests.any { it.contains("SOL") && it.contains("limit=500") } }
         waitTag("indicator_summary")
     }
@@ -143,6 +150,7 @@ class AppUiTest {
         repeat(5) { shadowOf(Looper.getMainLooper()).idleFor(1, TimeUnit.SECONDS); compose.waitForIdle() }
         compose.waitUntil(15_000) { compose.onAllNodes(hasTestTag("connection_banner")).fetchSemanticsNodes().isEmpty() }
         scrollDashboardTop()
+        waitText("Bağlı")
         compose.onNodeWithText("Bağlı").assertIsDisplayed()
     }
 
@@ -169,7 +177,7 @@ class AppUiTest {
         compose.onNodeWithTag("test_button").performScrollTo().performClick()
         waitTag("test_result_fail")
         compose.onNodeWithTag("theme_LIGHT").performScrollTo().performClick()
-        compose.onNodeWithTag("refresh_30 sn").performScrollTo().performClick()
+        clickChip("refresh_", "30 sn")
     }
 
     @Config(qualifiers = "w320dp-h568dp")

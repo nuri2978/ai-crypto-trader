@@ -4,6 +4,9 @@ on:
   push:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   backend:
     runs-on: ubuntu-latest
@@ -23,6 +26,19 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: "17" }
       - uses: gradle/actions/setup-gradle@v4
+
+      - name: Release signing key (optional secrets)
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > release.jks
+            printf 'storeFile=release.jks\nstorePassword=%s\nkeyAlias=aicryptotrader\nkeyPassword=%s\n' "$KEYSTORE_PASSWORD" "$KEYSTORE_PASSWORD" > keystore.properties
+            echo "Signing with release key from secrets"
+          else
+            echo "No KEYSTORE_BASE64 secret: APK is signed with the runner's debug key"
+          fi
 
       - name: Build release APK
         run: ./gradlew --no-daemon --stacktrace assembleRelease
@@ -49,3 +65,13 @@ jobs:
         with:
           name: test-reports
           path: android/app/build/reports/tests/
+
+      - name: Publish GitHub Release (main only, after tests pass)
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete v1.0.0 --cleanup-tag -y || true
+          gh release create v1.0.0 app/build/outputs/apk/release/app-release.apk \
+            --target "$GITHUB_SHA" --title "AI Crypto Trader Android v1.0.0" \
+            --notes "Build ${GITHUB_RUN_NUMBER} (${GITHUB_SHA::7}). Unit + Robolectric UI tests passed. Install app-release.apk on Android 8.0+."

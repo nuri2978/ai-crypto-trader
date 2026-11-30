@@ -155,7 +155,7 @@ fun TimeframeSelector(selected: Timeframe, onSelect: (Timeframe) -> Unit, modifi
 @Composable
 fun ChipRow(options: List<String>, selected: String, onSelect: (String) -> Unit, modifier: Modifier = Modifier, tagPrefix: String = "chip_") {
     Row(
-        modifier.horizontalScroll(rememberScrollState()),
+        modifier.testTag(tagPrefix + "row").horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         options.forEach { opt ->
