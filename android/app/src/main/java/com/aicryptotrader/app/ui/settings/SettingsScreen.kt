@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aicryptotrader.app.BuildConfig
 import com.aicryptotrader.app.R
+import com.aicryptotrader.app.data.engine.Exchange
 import com.aicryptotrader.app.data.settings.AppSettings
 import com.aicryptotrader.app.data.settings.BackendAddress
 import com.aicryptotrader.app.data.settings.DataSourceMode
@@ -85,6 +86,22 @@ fun SettingsScreen(viewModel: SettingsViewModel, contentPadding: PaddingValues) 
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             if (source == DataSourceMode.LOCAL) {
+                Spacer(Modifier.height(10.dp))
+                Text(stringResource(R.string.exchange), style = MaterialTheme.typography.labelLarge)
+                Spacer(Modifier.height(4.dp))
+                val auto = stringResource(R.string.exchange_auto)
+                val options = listOf(auto) + Exchange.entries.map { it.displayName }
+                ChipRow(
+                    options,
+                    settings?.exchange?.displayName ?: auto,
+                    { label -> viewModel.setExchange(Exchange.entries.firstOrNull { it.displayName == label }) },
+                    tagPrefix = "ex_",
+                )
+                Text(
+                    stringResource(R.string.exchange_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 Spacer(Modifier.height(8.dp))
                 OutlinedButton(onClick = viewModel::testConnection, enabled = form.test != TestResult.Running, modifier = Modifier.testTag("test_exchange_button")) {
                     Text(stringResource(R.string.test_exchange))

@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import com.aicryptotrader.app.data.engine.Exchange
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -15,7 +16,7 @@ enum class ThemeMode { DARK, LIGHT, SYSTEM }
 
 /** Where market data comes from. */
 enum class DataSourceMode {
-    /** Built-in engine on the phone talks to Binance directly (all-in-one, default). */
+    /** Built-in engine on the phone talks to public exchange APIs directly (all-in-one, default). */
     LOCAL,
     /** External FastAPI Market Data Engine on the local network. */
     REMOTE,
@@ -27,6 +28,8 @@ data class AppSettings(
     val refreshSeconds: Int,
     val theme: ThemeMode,
     val source: DataSourceMode = DataSourceMode.LOCAL,
+    /** null = automatic exchange selection. */
+    val exchange: Exchange? = null,
 ) {
     val baseUrl: String get() = BackendAddress.baseUrl(host, port)
 
@@ -67,6 +70,7 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
         val REFRESH = intPreferencesKey("refresh_seconds")
         val THEME = stringPreferencesKey("theme")
         val SOURCE = stringPreferencesKey("source")
+        val EXCHANGE = stringPreferencesKey("exchange")
     }
 
     private val defaultHost: String = if (isEmulator()) AppSettings.EMULATOR_HOST else AppSettings.DEFAULT_LAN_HOST
@@ -78,6 +82,7 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
             refreshSeconds = p[Keys.REFRESH] ?: AppSettings.DEFAULT_REFRESH,
             theme = p[Keys.THEME]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() } ?: ThemeMode.DARK,
             source = p[Keys.SOURCE]?.let { runCatching { DataSourceMode.valueOf(it) }.getOrNull() } ?: DataSourceMode.LOCAL,
+            exchange = p[Keys.EXCHANGE]?.let { runCatching { Exchange.valueOf(it) }.getOrNull() },
         )
     }.distinctUntilChanged()
 
@@ -93,6 +98,11 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
 
     suspend fun setRefreshSeconds(sec: Int) {
         dataStore.edit { it[Keys.REFRESH] = sec.coerceIn(5, 300) }
+    }
+
+    /** null = automatic. */
+    suspend fun setExchange(exchange: Exchange?) {
+        dataStore.edit { if (exchange == null) it.remove(Keys.EXCHANGE) else it[Keys.EXCHANGE] = exchange.name }
     }
 
     suspend fun setSource(mode: DataSourceMode) {

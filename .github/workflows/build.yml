@@ -60,6 +60,15 @@ jobs:
       - name: Unit + Robolectric UI tests
         run: ./gradlew --no-daemon testDebugUnitTest
 
+      - name: Live check against real exchange APIs (informational)
+        continue-on-error: true
+        run: |
+          set +e
+          LIVE_EXCHANGES=1 ./gradlew --no-daemon testDebugUnitTest --tests '*LiveExchangesTest*'
+          rc=$?
+          cat app/build/live-exchanges.txt || true
+          exit $rc
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:

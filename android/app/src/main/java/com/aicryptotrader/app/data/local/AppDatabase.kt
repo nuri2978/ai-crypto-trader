@@ -54,8 +54,9 @@ data class CandleEntity(
 }
 
 /** Candles owned by the on-device Market Data Engine (replaces the backend's PostgreSQL table). */
-@Entity(tableName = "engine_candles", primaryKeys = ["symbol", "timeframe", "time"])
+@Entity(tableName = "engine_candles", primaryKeys = ["exchange", "symbol", "timeframe", "time"])
 data class EngineCandleEntity(
+    val exchange: String,
     val symbol: String,
     val timeframe: String,
     val time: Long,
@@ -70,30 +71,33 @@ data class EngineCandleEntity(
 
 @Dao
 interface EngineCandleDao {
-    @Query("SELECT MAX(time) FROM engine_candles WHERE symbol = :symbol AND timeframe = :tf")
-    suspend fun lastTime(symbol: String, tf: String): Long?
+    @Query("SELECT MAX(time) FROM engine_candles WHERE exchange = :ex AND symbol = :symbol AND timeframe = :tf")
+    suspend fun lastTime(ex: String, symbol: String, tf: String): Long?
 
-    @Query("SELECT MIN(time) FROM engine_candles WHERE symbol = :symbol AND timeframe = :tf")
-    suspend fun firstTime(symbol: String, tf: String): Long?
+    @Query("SELECT MIN(time) FROM engine_candles WHERE exchange = :ex AND symbol = :symbol AND timeframe = :tf")
+    suspend fun firstTime(ex: String, symbol: String, tf: String): Long?
 
-    @Query("SELECT COUNT(*) FROM engine_candles WHERE symbol = :symbol AND timeframe = :tf")
-    suspend fun count(symbol: String, tf: String): Int
+    @Query("SELECT COUNT(*) FROM engine_candles WHERE exchange = :ex AND symbol = :symbol AND timeframe = :tf")
+    suspend fun count(ex: String, symbol: String, tf: String): Int
 
-    @Query("SELECT * FROM (SELECT * FROM engine_candles WHERE symbol = :symbol AND timeframe = :tf ORDER BY time DESC LIMIT :limit) ORDER BY time ASC")
-    suspend fun latest(symbol: String, tf: String, limit: Int): List<EngineCandleEntity>
+    @Query(
+        "SELECT * FROM (SELECT * FROM engine_candles WHERE exchange = :ex AND symbol = :symbol AND timeframe = :tf " +
+            "ORDER BY time DESC LIMIT :limit) ORDER BY time ASC"
+    )
+    suspend fun latest(ex: String, symbol: String, tf: String, limit: Int): List<EngineCandleEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(items: List<EngineCandleEntity>)
 
-    @Query("DELETE FROM engine_candles WHERE symbol = :symbol AND timeframe = :tf")
-    suspend fun clear(symbol: String, tf: String)
+    @Query("DELETE FROM engine_candles WHERE exchange = :ex AND symbol = :symbol AND timeframe = :tf")
+    suspend fun clear(ex: String, symbol: String, tf: String)
 
-    /** Keeps only the newest [keep] candles of a symbol/timeframe. */
+    /** Keeps only the newest [keep] candles of an exchange/symbol/timeframe. */
     @Query(
-        "DELETE FROM engine_candles WHERE symbol = :symbol AND timeframe = :tf AND time < " +
-            "(SELECT time FROM engine_candles WHERE symbol = :symbol AND timeframe = :tf ORDER BY time DESC LIMIT 1 OFFSET :keep)"
+        "DELETE FROM engine_candles WHERE exchange = :ex AND symbol = :symbol AND timeframe = :tf AND time < " +
+            "(SELECT time FROM engine_candles WHERE exchange = :ex AND symbol = :symbol AND timeframe = :tf ORDER BY time DESC LIMIT 1 OFFSET :keep)"
     )
-    suspend fun trim(symbol: String, tf: String, keep: Int)
+    suspend fun trim(ex: String, symbol: String, tf: String, keep: Int)
 }
 
 @Dao
@@ -132,7 +136,7 @@ interface CandleDao {
     }
 }
 
-@Database(entities = [TickerEntity::class, CandleEntity::class, EngineCandleEntity::class], version = 2, exportSchema = true)
+@Database(entities = [TickerEntity::class, CandleEntity::class, EngineCandleEntity::class], version = 3, exportSchema = true)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun tickerDao(): TickerDao
     abstract fun candleDao(): CandleDao

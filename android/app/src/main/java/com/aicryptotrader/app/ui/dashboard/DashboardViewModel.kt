@@ -32,6 +32,7 @@ class DashboardViewModel(
     private val _state = MutableStateFlow(DashboardUiState())
     val state: StateFlow<DashboardUiState> = _state.asStateFlow()
     val connection: StateFlow<ConnectionState> = repo.connection
+    val activeExchange = repo.activeExchange
     val settings: StateFlow<AppSettings?> = settings.settings.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     private val poller = Poller(

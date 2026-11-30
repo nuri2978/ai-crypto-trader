@@ -49,7 +49,7 @@ class AppUiTest {
     @Before fun setUp() {
         backend = FakeBackend().start()
         val app = ApplicationProvider.getApplicationContext<AiCryptoApp>()
-        app.container.binanceBaseUrls = listOf(backend.baseUrl)
+        app.container.exchangeBaseUrlOverride = backend.baseUrl
         runBlocking {
             app.container.settingsRepository.setBackend(backend.host, backend.port)
             // Most UI tests use the external-backend mode (predictable prices); local mode is tested separately below.
@@ -220,17 +220,18 @@ class AppUiTest {
     @Test fun allInOneModeRunsEngineOnPhone() {
         useLocalEngine()
         launch()
-        assertTrue(backend.requests.none { it.startsWith("/api/v1") }) // no external backend involved
-        assertTrue(backend.klineRequests().any { it.contains("interval=1m") })
+        assertTrue(backend.requests.none { it.startsWith("/api/v1/tickers") || it.startsWith("/api/v1/health") }) // no external backend involved
+        assertTrue(backend.klineRequests().any { it.contains("bar=1m") })
         scrollDashboardTop()
-        compose.onNodeWithText("Telefon · Binance").assertIsDisplayed()
+        compose.onNodeWithText("Telefon · OKX").assertIsDisplayed()
         compose.onNodeWithText("Bağlı").assertIsDisplayed()
         waitCoin("ETH")
         compose.onNodeWithTag("coin_ETH").performClick()
         waitTag("candle_chart")
-        for (tf in listOf("5m", "4h", "1d")) {
+        // Automatic mode → OKX first (bar codes: 5m, 4H, 1Dutc)
+        for ((tf, bar) in listOf("5m" to "bar=5m", "4h" to "bar=4H", "1d" to "bar=1Dutc")) {
             clickChip("tf_", tf)
-            waitOrDump("kline ETH $tf") { backend.klineRequests().any { it.contains("ETHUSDT") && it.contains("interval=$tf") } }
+            waitOrDump("kline ETH $tf") { backend.klineRequests().any { it.contains("ETH-USDT") && it.contains(bar) } }
             waitTag("candle_chart")
         }
         compose.onNodeWithTag("back").performClick()
@@ -256,8 +257,13 @@ class AppUiTest {
         waitTag("host_field")
         compose.onNodeWithTag("source_LOCAL").performClick()
         compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag("host_field")).fetchSemanticsNodes().isEmpty() }
-        compose.onNodeWithTag("test_exchange_button").performClick()
+        compose.onNodeWithTag("test_exchange_button").performScrollTo().performClick()
         waitTag("test_result_ok")
+        // Pick KuCoin explicitly: the connection test must now use KuCoin's API.
+        clickChip("ex_", "KuCoin")
+        compose.onNodeWithTag("test_exchange_button").performScrollTo().performClick()
+        waitText("KuCoin erişilebilir")
+        assertTrue(backend.requests.any { it.startsWith("/api/v1/market/candles") })
         compose.onNodeWithTag("source_REMOTE").performClick()
         waitTag("host_field")
     }

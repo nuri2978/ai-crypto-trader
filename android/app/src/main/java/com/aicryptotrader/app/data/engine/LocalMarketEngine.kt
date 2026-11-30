@@ -8,186 +8,145 @@ import com.aicryptotrader.app.domain.model.MarketTrend
 import com.aicryptotrader.app.domain.model.Ticker
 import com.aicryptotrader.app.domain.model.Timeframe
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.long
-import okhttp3.OkHttpClient
 import retrofit2.HttpException
-import retrofit2.Retrofit
-import retrofit2.converter.kotlinx.serialization.asConverterFactory
-import retrofit2.http.GET
-import retrofit2.http.Query
-import okhttp3.MediaType.Companion.toMediaType
-import com.aicryptotrader.app.data.remote.MarketApiFactory
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 
-/** Binance public market-data REST API (no API key). */
-interface BinanceApi {
-    @GET("api/v3/time")
-    suspend fun time(): JsonObject
-
-    /** Rows: [openTime, open, high, low, close, volume, closeTime, …] (prices as strings). */
-    @GET("api/v3/klines")
-    suspend fun klines(
-        @Query("symbol") symbol: String,
-        @Query("interval") interval: String,
-        @Query("startTime") startTime: Long?,
-        @Query("limit") limit: Int,
-    ): JsonArray
-}
-
 /**
- * On-device port of the Python Market Data Engine.
+ * On-device port of the Python Market Data Engine, exchange-agnostic.
  *
- * - Downloads historical candles from Binance and keeps them in Room (SQLite
- *   replaces PostgreSQL on the phone).
+ * - Downloads candles from a public, key-less exchange API ([CandleProvider]) and keeps
+ *   them in Room (SQLite replaces PostgreSQL on the phone). Candles are stored per
+ *   exchange, so series from different exchanges are never mixed.
  * - Only *closed* candles are stored: a candle opened at t is closed when
- *   t + timeframe ≤ Binance server time. The forming candle is always dropped.
+ *   t + timeframe ≤ the exchange's own clock (HTTP Date header). The forming candle is dropped.
  * - Incremental sync: only candles after the newest stored one are fetched.
- * - 24h statistics are computed from closed 1m candles over a rolling 24h window,
- *   exactly like the backend's /api/v1/tickers.
- *
- * Reads only public market data; no API key or secret exists anywhere in the app.
+ * - 24h statistics come from closed 1m candles over a rolling 24h window, exactly
+ *   like the backend's /api/v1/tickers.
+ * - "Automatic" mode tries exchanges in order and sticks with the first that answers.
  */
 class LocalMarketEngine(
     private val dao: EngineCandleDao,
-    private val client: OkHttpClient,
-    /** Tried in order until one answers (mirrors and the market-data-only host). */
-    private val baseUrls: () -> List<String> = { DEFAULT_BASE_URLS },
+    private val providers: List<CandleProvider>,
+    /** null = automatic (failover in [providers] order), otherwise only that exchange. */
+    private val choice: suspend () -> Exchange?,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
-    private val apis = ConcurrentHashMap<String, BinanceApi>()
     private val locks = ConcurrentHashMap<String, Mutex>()
-    @Volatile private var preferredUrl: String? = null
-    @Volatile private var clockOffsetMs = 0L
-    @Volatile private var clockSyncedAt = 0L
+    private val clockOffset = ConcurrentHashMap<Exchange, Long>()
 
-    private fun api(url: String) = apis.getOrPut(url) {
-        Retrofit.Builder().baseUrl(url).client(client)
-            .addConverterFactory(MarketApiFactory.json.asConverterFactory("application/json".toMediaType()))
-            .build().create(BinanceApi::class.java)
+    private val _active = MutableStateFlow<Exchange?>(null)
+    /** Exchange that served the most recent successful request. */
+    val active: StateFlow<Exchange?> = _active.asStateFlow()
+
+    private suspend fun candidates(): List<CandleProvider> {
+        val chosen = choice()
+        if (chosen != null) return providers.filter { it.exchange == chosen }
+        val current = _active.value
+        return providers.sortedBy { if (it.exchange == current) -1 else providers.indexOf(it) }
     }
 
-    /** Runs [block] against the first reachable Binance host, remembering the one that worked. */
-    private suspend fun <T> withBinance(block: suspend (BinanceApi) -> T): T {
-        val urls = baseUrls().let { list -> preferredUrl?.takeIf { it in list }?.let { listOf(it) + (list - it) } ?: list }
+    /** Runs [block] with the first exchange that answers; the error of the last one is rethrown. */
+    private suspend fun <T> withExchange(block: suspend (CandleProvider) -> T): T {
         var last: Exception? = null
-        for (url in urls) {
+        for (p in candidates()) {
             try {
-                val r = block(api(url))
-                preferredUrl = url
+                val r = block(p)
+                _active.value = p.exchange
                 return r
             } catch (e: CancellationException) {
                 throw e
             } catch (e: IOException) {
-                last = e // host unreachable → try next
+                last = e
+            } catch (e: InvalidResponseException) {
+                last = e
             } catch (e: HttpException) {
-                if (e.code() == 451 || e.code() == 403 || e.code() >= 500) last = e else throw e
+                last = e
             }
         }
-        throw last ?: IOException("No Binance host configured")
+        throw last ?: IOException("no exchange configured")
     }
 
-    /** Binance server time (device clocks can be off); refreshed every 10 minutes. */
-    suspend fun serverNow(): Long {
-        val now = clock()
-        if (now - clockSyncedAt > 10 * 60_000L || clockSyncedAt == 0L) {
-            val server = withBinance { it.time() }["serverTime"]?.jsonPrimitive?.long
-                ?: throw InvalidResponseException("serverTime missing")
-            clockOffsetMs = server - clock()
-            clockSyncedAt = now
-        }
-        return clock() + clockOffsetMs
-    }
+    private fun serverNow(ex: Exchange) = clock() + (clockOffset[ex] ?: 0L)
 
-    /** Checks Binance reachability; returns the host that answered. */
-    suspend fun ping(): String {
-        clockSyncedAt = 0L
-        serverNow()
-        return preferredUrl ?: baseUrls().first()
-    }
-
-    /** Ensures at least [minCount] recent closed candles are stored and up to date. */
-    suspend fun sync(symbol: String, tf: Timeframe, minCount: Int) {
-        locks.getOrPut("$symbol|${tf.code}") { Mutex() }.withLock {
-            val now = serverNow()
+    /** Ensures at least [minCount] recent closed candles of [p] are stored and current. */
+    private suspend fun sync(p: CandleProvider, symbol: String, tf: Timeframe, minCount: Int) {
+        val ex = p.exchange.name
+        locks.getOrPut("$ex|$symbol|${tf.code}") { Mutex() }.withLock {
             val step = tf.millis
+            val now = serverNow(p.exchange)
             val lastClosedOpen = now - now % step - step
             val windowStart = lastClosedOpen - step * (minCount - 1)
-            val last = dao.lastTime(symbol, tf.code)
-            val count = dao.count(symbol, tf.code)
+            val last = dao.lastTime(ex, symbol, tf.code)
+            val count = dao.count(ex, symbol, tf.code)
             var since = when {
                 last == null -> windowStart
                 // Stored data too old (gap) or too short → start a fresh window.
-                last + step < windowStart || (count < minCount && dao.firstTime(symbol, tf.code)!! > windowStart) -> {
-                    dao.clear(symbol, tf.code); windowStart
+                last + step < windowStart || (count < minCount && dao.firstTime(ex, symbol, tf.code)!! > windowStart) -> {
+                    dao.clear(ex, symbol, tf.code); windowStart
                 }
                 else -> last + step
             }
             var pages = 0
-            while (since <= lastClosedOpen && pages < MAX_PAGES) {
-                val rows = withBinance { it.klines(symbol.replace("/", ""), tf.code, since, PAGE) }
-                val parsed = parseKlines(rows).filter { it.time + step <= now && it.time >= since }
-                if (parsed.isEmpty()) break
-                dao.upsert(parsed.map { EngineCandleEntity(symbol, tf.code, it.time, it.open, it.high, it.low, it.close, it.volume) })
-                since = parsed.last().time + step
+            val maxPages = (minCount + p.maxPerRequest - 1) / p.maxPerRequest + 2
+            while (since <= lastClosedOpen && pages < maxPages) {
+                val to = minOf(since + (p.maxPerRequest - 1) * step, lastClosedOpen)
+                val batch = p.fetchWindow(symbol, tf, since, to)
+                val serverTime = batch.serverTimeMs ?: now
+                batch.serverTimeMs?.let { clockOffset[p.exchange] = it - clock() }
+                val closed = batch.candles
+                    .filter { it.time in since..to && it.time % step == 0L && it.time + step <= serverTime && isValid(it) }
+                    .distinctBy { it.time }
+                if (closed.isNotEmpty()) {
+                    dao.upsert(closed.map { EngineCandleEntity(ex, symbol, tf.code, it.time, it.open, it.high, it.low, it.close, it.volume) })
+                }
+                since = to + step
                 pages++
             }
-            dao.trim(symbol, tf.code, keep = maxOf(minCount, KEEP_MIN))
+            dao.trim(ex, symbol, tf.code, keep = maxOf(minCount, KEEP_MIN))
         }
     }
 
-    suspend fun candles(symbol: String, tf: Timeframe, limit: Int): List<Candle> {
-        sync(symbol, tf, limit)
-        return dao.latest(symbol, tf.code, limit).map { it.toDomain() }
+    suspend fun candles(symbol: String, tf: Timeframe, limit: Int): List<Candle> = withExchange { p ->
+        sync(p, symbol, tf, limit)
+        dao.latest(p.exchange.name, symbol, tf.code, limit).map { it.toDomain() }
+            .ifEmpty { throw InvalidResponseException("no candles") }
     }
 
-    suspend fun tickers(symbols: List<String>): Pair<List<Ticker>, MarketTrend> {
-        // Always contact Binance once per refresh so connection loss is detected
-        // even when no new candle has closed since the last sync.
-        clockSyncedAt = 0L
-        val now = serverNow()
+    suspend fun tickers(symbols: List<String>): Pair<List<Ticker>, MarketTrend> = withExchange { p ->
+        // Contact the exchange on every refresh: refreshes its clock offset and detects a lost
+        // connection even when no new candle has closed since the last sync.
+        probe(p)
         val out = symbols.map { symbol ->
-            sync(symbol, Timeframe.M1, PER_DAY_1M)
-            val rows = dao.latest(symbol, Timeframe.M1.code, PER_DAY_1M).map { it.toDomain() }
-            computeTicker(symbol, rows, now) ?: throw InvalidResponseException("no candles for $symbol")
+            sync(p, symbol, Timeframe.M1, PER_DAY_1M)
+            val rows = dao.latest(p.exchange.name, symbol, Timeframe.M1.code, PER_DAY_1M).map { it.toDomain() }
+            computeTicker(symbol, rows, serverNow(p.exchange)) ?: throw InvalidResponseException("no candles for $symbol")
         }
-        return out to trendOf(out)
+        out to trendOf(out)
     }
+
+    private suspend fun probe(p: CandleProvider) {
+        val now = serverNow(p.exchange)
+        val to = now - now % 60_000L - 60_000L
+        val batch = p.fetchWindow(DEFAULT_SYMBOLS[0], Timeframe.M1, to - 2 * 60_000L, to)
+        batch.serverTimeMs?.let { clockOffset[p.exchange] = it - clock() }
+        if (batch.candles.none(::isValid)) throw InvalidResponseException("no candles")
+    }
+
+    /** Checks that an exchange answers; returns the one that did. */
+    suspend fun ping(): Exchange = withExchange { p -> probe(p); p.exchange }
 
     companion object {
         val DEFAULT_SYMBOLS = listOf("BTC/USDT", "ETH/USDT", "SOL/USDT")
-        val DEFAULT_BASE_URLS = listOf(
-            "https://data-api.binance.vision/",
-            "https://api.binance.com/",
-            "https://api1.binance.com/",
-            "https://api2.binance.com/",
-            "https://api3.binance.com/",
-        )
-        const val PAGE = 1000
-        const val MAX_PAGES = 5
         const val KEEP_MIN = 1500
         const val PER_DAY_1M = 1440
         private const val DAY_MS = 86_400_000L
         private const val STALE_AFTER_MS = 180_000L
-
-        fun parseKlines(rows: JsonArray): List<Candle> = rows.mapNotNull { row ->
-            val a = row as? JsonArray ?: return@mapNotNull null
-            runCatching {
-                Candle(
-                    time = a[0].jsonPrimitive.long,
-                    open = a[1].jsonPrimitive.content.toDouble(),
-                    high = a[2].jsonPrimitive.content.toDouble(),
-                    low = a[3].jsonPrimitive.content.toDouble(),
-                    close = a[4].jsonPrimitive.content.toDouble(),
-                    volume = a[5].jsonPrimitive.content.toDouble(),
-                )
-            }.getOrNull()?.takeIf(::isValid)
-        }
 
         fun isValid(c: Candle): Boolean {
             fun Double.ok() = isFinite() && this > 0.0

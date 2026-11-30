@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.aicryptotrader.app.data.ApiException
 import com.aicryptotrader.app.data.MarketRepository
+import com.aicryptotrader.app.data.engine.Exchange
 import com.aicryptotrader.app.data.settings.AppSettings
 import com.aicryptotrader.app.data.settings.BackendAddress
 import com.aicryptotrader.app.data.settings.DataSourceMode
@@ -90,6 +91,11 @@ class SettingsViewModel(
     }
 
     fun setRefresh(sec: Int) = viewModelScope.launch { settingsRepo.setRefreshSeconds(sec) }
+    fun setExchange(exchange: Exchange?) = viewModelScope.launch {
+        _form.update { it.copy(test = TestResult.Idle) }
+        settingsRepo.setExchange(exchange)
+    }
+
     fun setSource(mode: DataSourceMode) = viewModelScope.launch {
         _form.update { it.copy(test = TestResult.Idle) }
         settingsRepo.setSource(mode)

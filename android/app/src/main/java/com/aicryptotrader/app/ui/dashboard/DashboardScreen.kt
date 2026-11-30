@@ -68,6 +68,7 @@ fun DashboardScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val connection by viewModel.connection.collectAsStateWithLifecycle()
     val appSettings by viewModel.settings.collectAsStateWithLifecycle()
+    val activeExchange by viewModel.activeExchange.collectAsStateWithLifecycle()
     val snapshot = state.snapshot
 
     PullToRefreshBox(
@@ -100,7 +101,7 @@ fun DashboardScreen(
                 ConnectionCard(
                     connection,
                     if (appSettings?.source == DataSourceMode.REMOTE) appSettings?.let { "${it.host}:${it.port}" } ?: ""
-                    else stringResource(R.string.source_local_short),
+                    else stringResource(R.string.source_local_short, (activeExchange ?: appSettings?.exchange)?.displayName ?: "…"),
                 )
             }
             item {

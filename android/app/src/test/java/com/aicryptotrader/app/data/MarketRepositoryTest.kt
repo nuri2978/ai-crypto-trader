@@ -9,7 +9,13 @@ import com.aicryptotrader.app.data.local.AppDatabase
 import com.aicryptotrader.app.data.remote.MarketApiFactory
 import com.aicryptotrader.app.data.settings.DataSourceMode
 import com.aicryptotrader.app.data.settings.SettingsRepository
+import com.aicryptotrader.app.data.engine.BinanceProvider
+import com.aicryptotrader.app.data.engine.BybitProvider
+import com.aicryptotrader.app.data.engine.GateProvider
+import com.aicryptotrader.app.data.engine.HttpJson
+import com.aicryptotrader.app.data.engine.KucoinProvider
 import com.aicryptotrader.app.data.engine.LocalMarketEngine
+import com.aicryptotrader.app.data.engine.OkxProvider
 import com.aicryptotrader.app.domain.model.AppError
 import com.aicryptotrader.app.domain.model.ConnectionState
 import com.aicryptotrader.app.domain.model.Timeframe
@@ -41,7 +47,13 @@ class MarketRepositoryTest {
         settings = SettingsRepository(PreferenceDataStoreFactory.create { file })
         settings.setBackend(backend.host, backend.port)
         settings.setSource(DataSourceMode.REMOTE)
-        engine = LocalMarketEngine(db.engineCandleDao(), MarketApiFactory.defaultClient(), { listOf(backend.baseUrl) })
+        val http = HttpJson(MarketApiFactory.defaultClient())
+        val base = { backend.baseUrl }
+        engine = LocalMarketEngine(
+            db.engineCandleDao(),
+            listOf(OkxProvider(http, base), BybitProvider(http, base), KucoinProvider(http, base), GateProvider(http, base), BinanceProvider(http, base)),
+            { settings.current().exchange },
+        )
         repo = MarketRepository(settings, MarketApiFactory(), db, engine)
     }
 
@@ -97,7 +109,7 @@ class MarketRepositoryTest {
         val t = repo.loadTickers()
         assertNull(t.error)
         assertEquals(3, t.data!!.tickers.size)
-        assertTrue(backend.requests.none { it.startsWith("/api/v1") })
+        assertTrue(backend.requests.none { it.startsWith("/api/v1/tickers") })
         val c = repo.loadCandles("BTC/USDT", Timeframe.M5, 120)
         assertEquals(120, c.data!!.candles.size)
         assertTrue(repo.testExchange().isSuccess)

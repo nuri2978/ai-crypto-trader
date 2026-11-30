@@ -42,7 +42,7 @@ data class CandleSeries(
 
 /**
  * Single entry point for market data. Depending on Settings → "Veri kaynağı" the
- * data comes from the built-in [LocalMarketEngine] (Binance directly, default)
+ * data comes from the built-in [LocalMarketEngine] (public exchange APIs, default)
  * or from the external FastAPI backend. Either way the last good data is cached
  * in Room so the UI can show it, flagged stale, while the source is unreachable.
  */
@@ -128,11 +128,14 @@ class MarketRepository(
         }
     }
 
-    /** Tests the built-in engine's connection to Binance. */
+    /** Exchange currently serving the on-device engine (null until the first success). */
+    val activeExchange = engine.active
+
+    /** Tests the built-in engine's connection to the selected / first reachable exchange. */
     suspend fun testExchange(): Result<HealthInfo> = try {
         val start = clock()
-        val host = engine.ping()
-        Result.success(HealthInfo("on-device", true, host.removePrefix("https://").trimEnd('/'), true, _symbols.value, clock() - start))
+        val exchange = engine.ping()
+        Result.success(HealthInfo("on-device", true, exchange.displayName, true, DEFAULT_SYMBOLS, clock() - start))
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {

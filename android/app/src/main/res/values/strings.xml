@@ -32,7 +32,7 @@
     <string name="err_unreachable">Veri kaynağına ulaşılamıyor. İnternet / Wi-Fi bağlantısını (harici backend modunda IP ve portu) kontrol edin.</string>
     <string name="err_invalid_url">Geçersiz backend adresi</string>
     <string name="err_http">Sunucu hatası (HTTP %1$d)</string>
-    <string name="err_region">Binance bu ağdan erişimi reddetti (HTTP %1$d). Farklı ağ deneyin veya harici backend kullanın.</string>
+    <string name="err_region">Borsa bu ağdan erişimi reddetti (HTTP %1$d). Ayarlar → Veri kaynağı bölümünden başka bir borsa seçin.</string>
     <string name="err_invalid_response">Sunucu yanıtı geçersiz veya beklenmeyen formatta</string>
     <string name="err_no_data">Henüz veri yok. Geçmiş mumlar indiriliyor olabilir.</string>
     <string name="err_unknown">Beklenmeyen hata (%1$s)</string>
@@ -69,11 +69,14 @@
     <string name="data_source">Veri kaynağı</string>
     <string name="source_local">Telefonda</string>
     <string name="source_remote">Harici backend</string>
-    <string name="source_local_short">Telefon · Binance</string>
-    <string name="source_local_desc">Dahili Market Data Engine: kapanmış mumlar doğrudan Binance\'in herkese açık piyasa verisi API\'sinden indirilir ve telefonda saklanır. Bilgisayar veya sunucu gerekmez; yalnızca internet bağlantısı gerekir.</string>
+    <string name="source_local_short">Telefon · %1$s</string>
+    <string name="source_local_desc">Dahili Market Data Engine: kapanmış mumlar API anahtarı gerektirmeyen herkese açık borsa API\'lerinden indirilir ve telefonda saklanır. Bilgisayar veya sunucu gerekmez; yalnızca internet bağlantısı gerekir.</string>
     <string name="source_remote_desc">Yerel ağdaki Python FastAPI Market Data Engine\'e bağlanır (CCXT + PostgreSQL).</string>
-    <string name="test_exchange">Binance bağlantısını test et</string>
-    <string name="test_exchange_ok">Binance erişilebilir · %1$d ms · %2$s</string>
+    <string name="exchange">Borsa</string>
+    <string name="exchange_auto">Otomatik</string>
+    <string name="exchange_desc">Otomatik: OKX, Bybit, KuCoin, Gate.io ve Binance sırayla denenir, ilk yanıt veren kullanılır. Fiyatlar borsadan borsaya çok az farklılık gösterebilir.</string>
+    <string name="test_exchange">Borsa bağlantısını test et</string>
+    <string name="test_exchange_ok">%2$s erişilebilir · %1$d ms</string>
     <string name="backend_connection">Backend bağlantısı</string>
     <string name="backend_ip">Backend IP adresi</string>
     <string name="backend_port">Port</string>
@@ -93,5 +96,5 @@
     <string name="theme_system">Sistem</string>
     <string name="about">Uygulama hakkında</string>
     <string name="about_version">AI Crypto Trader Android · sürüm %1$s</string>
-    <string name="about_text">V1.0 yalnızca piyasa verilerini izler: Binance BTC/USDT, ETH/USDT ve SOL/USDT kapanmış mum verileri. Varsayılan olarak tüm veri motoru telefonda çalışır; istenirse kendi FastAPI backend\'inize bağlanabilir. Uygulama gerçek para ile işlem yapmaz, otomatik alım/satım yapmaz ve borsa API anahtarı kullanmaz/saklamaz.</string>
+    <string name="about_text">V1.0 yalnızca piyasa verilerini izler: BTC/USDT, ETH/USDT ve SOL/USDT kapanmış mum verileri. Varsayılan olarak tüm veri motoru telefonda çalışır; istenirse kendi FastAPI backend\'inize bağlanabilir. Uygulama gerçek para ile işlem yapmaz, otomatik alım/satım yapmaz ve borsa API anahtarı kullanmaz/saklamaz.</string>
 </resources>
