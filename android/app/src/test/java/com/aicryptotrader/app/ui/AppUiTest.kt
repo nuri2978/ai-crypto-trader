@@ -151,7 +151,7 @@ class AppUiTest {
         chart.performTouchInput { swipeLeft() }
         for (tf in listOf("1m", "5m", "15m", "4h", "1d", "1h")) {
             clickChip("tf_", tf)
-            compose.waitUntil(10_000) { backend.requests.any { it.contains("ETH") && it.contains("timeframe=$tf") } }
+            waitOrDump("candles ETH $tf") { backend.requests.any { it.contains("ETH") && it.contains("timeframe=$tf") } }
             waitTag("candle_chart")
         }
         compose.onNodeWithTag("back").performClick()
@@ -166,7 +166,7 @@ class AppUiTest {
         compose.onNodeWithTag("rsi_chart").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("macd_chart").performScrollTo().assertIsDisplayed()
         clickChip("sym_", "SOL/USDT")
-        compose.waitUntil(10_000) { backend.requests.any { it.contains("SOL") && it.contains("limit=500") } }
+        waitOrDump("analysis SOL") { backend.requests.any { it.contains("SOL") && it.contains("limit=500") } }
         waitTag("indicator_summary")
     }
 
