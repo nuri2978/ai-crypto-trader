@@ -152,7 +152,9 @@ class LocalMarketEngine(
         val step = tf.millis
         val now = serverNow(p.exchange)
         val lastClosedOpen = now - now % step - step
-        val start = lastClosedOpen - (days * 86_400_000L / step - 1) * step
+        val wanted = days * 86_400_000L / step
+        val bars = p.maxHistoryBars?.let { minOf(wanted, it.toLong()) } ?: wanted
+        val start = lastClosedOpen - (bars - 1) * step
         val out = ArrayList<Candle>()
         var since = start
         while (since <= lastClosedOpen) {

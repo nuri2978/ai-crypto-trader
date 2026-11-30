@@ -109,6 +109,16 @@ https://github.com/nuri2978/ai-crypto-trader/releases/tag/v1.0.0
 
 Kalıcı imza için depo ayarlarında (Settings → Secrets and variables → Actions) iki secret tanımlayın: `KEYSTORE_BASE64` (keystore dosyasının base64'ü) ve `KEYSTORE_PASSWORD` (anahtar alias'ı `aicryptotrader`). Tanımlı değilse her derleme runner'ın geçici debug anahtarıyla imzalanır; bu durumda yeni sürümü kurmadan önce eskisini kaldırmanız gerekir.
 
+### V1.1 – AI sinyalleri, sanal portföy, arka plan ve bildirimler
+
+- **Sinyaller sekmesi:** Her coin için seçilen süre (6 ay – 3 yıl) kadar 1 saatlik kapanmış mum indirilir, telefonda lojistik regresyon modeli eğitilir (özellikler: RSI 14, MACD histogramı, EMA 20/50/200 uzaklığı, Bollinger %B, 1/4/24 saatlik getiri, hacim z-skoru, 24 saatlik oynaklık; hedef: 4 saat sonra fiyatın %0,2'den fazla yükselmesi). Verinin son %20'si eğitimde kullanılmaz; doğruluk, sabit tahmin, AUC ve %0,1 komisyonlu geriye dönük test (model stratejisi vs al-tut) bu görülmemiş dönemde hesaplanır. Model zayıfsa ekranda açıkça uyarı gösterilir. Eğitim tahminlerinin en üst %15'i AL, en alt %15'i SAT eşiğidir.
+- **Sanal portföy sekmesi:** 10.000 USDT sanal bakiye (sıfırlanabilir), anlık son fiyattan %0,1 komisyonlu al/sat, pozisyonlar, gerçekleşmiş/gerçekleşmemiş kâr-zarar, işlem geçmişi, isteğe bağlı sinyallere göre otomatik sanal işlem.
+- **Arka plan:** WorkManager ile 15 dakikada bir (Android'in izin verdiği en kısa periyot) yeni kapanan 1s mum değerlendirilir; yeniden başlatmadan sonra da sürer.
+- **Bildirimler:** Bir coinin sinyali AL veya SAT'a *değiştiğinde* bildirim (aynı fırsat tekrar bildirilmez). Sesli / sessiz / kapalı; 1 saat, 8 saat veya süresiz susturma. Android 13+ bildirim izni istenir.
+- Gate.io en fazla ~10.000 mum geçmiş verdiği için Gate seçiliyken 1 saatlik eğitim verisi ~13 ay ile sınırlanır.
+
+**Gerçek veriyle ölçülen sonuç (CI canlı testi, 2 yıl BTC/ETH/SOL 1s, Binance):** test doğruluğu sabit tahminle aynı, AUC 0,51–0,56, model stratejisi test döneminde al-tut'tan kötü (ör. BTC −19,2 % vs −3,8 %). Yani bu basit model piyasayı öngörmede anlamlı bir üstünlük göstermedi; sinyaller eğitim/deneme amaçlıdır.
+
 ### Mimari
 
 ```

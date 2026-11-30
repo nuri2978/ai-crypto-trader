@@ -44,6 +44,8 @@ interface CandleProvider {
     val exchange: Exchange
     /** Max candles requested per call; the engine never asks for a wider window. */
     val maxPerRequest: Int
+    /** How far back (in candles from now) the exchange serves history, or null if unlimited. */
+    val maxHistoryBars: Int? get() = null
     suspend fun fetchWindow(symbol: String, tf: Timeframe, fromMs: Long, toMs: Long): CandleBatch
 }
 
@@ -153,6 +155,8 @@ class KucoinProvider(private val http: HttpJson, private val base: () -> String 
 class GateProvider(private val http: HttpJson, private val base: () -> String = { "https://api.gateio.ws/" }) : CandleProvider {
     override val exchange = Exchange.GATE
     override val maxPerRequest = 1000
+    // Gate rejects candles more than 10 000 points in the past.
+    override val maxHistoryBars = 9_990
 
     override suspend fun fetchWindow(symbol: String, tf: Timeframe, fromMs: Long, toMs: Long): CandleBatch {
         val (el, date) = http.get(

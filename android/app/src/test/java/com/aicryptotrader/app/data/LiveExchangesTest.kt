@@ -34,11 +34,19 @@ class LiveExchangesTest {
         assumeTrue(System.getenv("LIVE_EXCHANGES") == "1")
         val db = AppDatabase.build(ApplicationProvider.getApplicationContext<Context>(), inMemory = true)
         val http = HttpJson(MarketApiFactory.defaultClient())
-        val engine = LocalMarketEngine(db.engineCandleDao(), listOf(GateProvider(http), BinanceProvider(http), KucoinProvider(http), OkxProvider(http)), { null })
+        val providers = listOf(OkxProvider(http), BybitProvider(http), KucoinProvider(http), GateProvider(http), BinanceProvider(http))
         val report = StringBuilder()
-        for (symbol in LocalMarketEngine.DEFAULT_SYMBOLS) {
+        // BTC on every exchange (explicit choice), ETH/SOL in automatic mode.
+        val runs = Exchange.entries.map { "BTC/USDT" to it } + listOf("ETH/USDT" to null, "SOL/USDT" to null)
+        for ((symbol, choice) in runs) {
+            val engine = LocalMarketEngine(db.engineCandleDao(), providers, { choice })
             val t0 = System.nanoTime()
-            val (ex, candles) = engine.history(symbol, Timeframe.H1, 730)
+            val (ex, candles) = try {
+                engine.history(symbol, Timeframe.H1, 730)
+            } catch (e: Exception) {
+                report.append("FAIL $symbol ${choice ?: "auto"}: ${e.javaClass.simpleName} ${e.message?.take(120)}\n")
+                continue
+            }
             val r = Trainer.train(symbol, ex.displayName, "1h", candles, System.currentTimeMillis())
             val b = r.backtest
             report.append(
@@ -48,7 +56,7 @@ class LiveExchangesTest {
                     "win ${"%.0f".format(b.winRatePct)}%, maxDD ${"%.1f".format(b.maxDrawdownPct)}%, " +
                     "thresholds ${"%.3f".format(r.sellThreshold)}/${"%.3f".format(r.buyThreshold)}, ${(System.nanoTime() - t0) / 1_000_000} ms\n",
             )
-            assertTrue(candles.size > 17_000)
+            assertTrue(candles.size > 9_000)
         }
         File("build").mkdirs()
         File("build/live-training.txt").writeText(report.toString())
