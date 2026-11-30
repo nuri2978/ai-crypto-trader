@@ -1,6 +1,8 @@
 # AI Crypto Trader – V1.0 (Android + Market Data Engine)
 
-V1.0 yalnızca **piyasa verilerini izler**. Gerçek para ile işlem yapmaz, otomatik alım/satım yapmaz, borsa API anahtarı/secret saklamaz.
+V1.0 yalnızca **piyasa verilerini izler**.
+
+**Tek uygulama (varsayılan):** Market Data Engine telefonun içinde çalışır. Kapanmış mumlar doğrudan Binance'in herkese açık piyasa verisi API'sinden (`data-api.binance.vision`, yedek olarak `api*.binance.com`) indirilir ve telefondaki Room/SQLite veritabanında saklanır. Bilgisayar, Python veya PostgreSQL gerekmez; yalnızca internet bağlantısı yeterlidir. Python backend'i isteğe bağlı **Harici backend** modu için repoda durur (Ayarlar → Veri kaynağı). Gerçek para ile işlem yapmaz, otomatik alım/satım yapmaz, borsa API anahtarı/secret saklamaz.
 
 ```
 ai-crypto-trader/
@@ -73,7 +75,12 @@ Binance verileri herkese açık uç noktalardan alınır; API anahtarı gerekmez
 2. "Bilinmeyen kaynaklardan uygulama yükleme" iznini verin ve kurun.
    Veya USB ile: `adb install -r app-release.apk`
 
-### Backend bağlantısı
+### Veri kaynağı
+
+- **Telefonda (varsayılan):** kurulumdan sonra hiçbir ayar gerekmez. Ayarlar → "Binance bağlantısını test et" ile erişimi kontrol edebilirsiniz. İlk açılışta her parite için son 24 saatin 1 dakikalık mumları (1440 adet) ve açılan grafik için geçmiş mumlar indirilir; sonraki yenilemelerde yalnızca yeni kapanan mumlar çekilir. Uygulama ön plandayken çalışır; arka planda veri indirmez.
+- **Harici backend:** aşağıdaki adımlar.
+
+### Harici backend bağlantısı
 
 1. Telefon ve backend bilgisayarı **aynı Wi-Fi ağında** olmalı.
 2. Bilgisayarın yerel IP'sini bulun: Windows `ipconfig`, macOS/Linux `ip addr` / `ifconfig` (ör. `192.168.1.100`).
