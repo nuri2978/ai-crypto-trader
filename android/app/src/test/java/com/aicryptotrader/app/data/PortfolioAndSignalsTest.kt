@@ -20,6 +20,7 @@ import com.aicryptotrader.app.data.settings.SettingsRepository
 import com.aicryptotrader.app.domain.ml.ModelReport
 import com.aicryptotrader.app.domain.ml.Signal
 import com.aicryptotrader.app.domain.strategy.StrategyId
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
@@ -32,6 +33,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
 
+@OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
 @RunWith(AndroidJUnit4::class)
 class PortfolioAndSignalsTest {
     private lateinit var db: AppDatabase
@@ -204,13 +206,23 @@ class PortfolioAndSignalsTest {
         assertEquals(2, reasons.size)
     }
 
-    @Test fun backgroundWorkerRunsSignalsOrdersAndSnapshot() = runBlocking {
+    /**
+     * Like on a device, the worker runs on a background thread while the main looper stays free
+     * (here: idled by the test thread, which is Robolectric's main thread).
+     */
+    @Test fun backgroundWorkerRunsSignalsOrdersAndSnapshot() {
         val app = ApplicationProvider.getApplicationContext<com.aicryptotrader.app.AiCryptoApp>()
         app.container.exchangeBaseUrlOverride = fake.baseUrl // never touch real exchanges in unit tests
-        app.container.settingsRepository.setExchange(Exchange.GATE)
+        runBlocking { app.container.settingsRepository.setExchange(Exchange.GATE) }
         val worker = TestListenableWorkerBuilder<SignalWorker>(app).build()
-        val result = kotlinx.coroutines.withTimeout(120_000) { worker.doWork() }
-        assertTrue(result is ListenableWorker.Result.Success)
-        assertTrue(app.container.database.orderDao().lastSnapshotTime() != null)
+        val job = kotlinx.coroutines.GlobalScope.async(kotlinx.coroutines.Dispatchers.IO) { worker.doWork() }
+        val deadline = System.nanoTime() + 120_000_000_000L
+        while (!job.isCompleted && System.nanoTime() < deadline) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            Thread.sleep(10)
+        }
+        assertTrue("worker finished", job.isCompleted)
+        assertTrue(runBlocking { job.await() } is ListenableWorker.Result.Success)
+        assertTrue(runBlocking { app.container.database.orderDao().lastSnapshotTime() } != null)
     }
 }
