@@ -86,6 +86,8 @@ class PortfolioRepository(private val db: AppDatabase, private val clock: () -> 
     }
 
     suspend fun position(symbol: String) = dao.position(symbol)
+    suspend fun tradesSince(symbol: String, since: Long) = dao.tradesSince(symbol, since)
+    suspend fun lastTrade(symbol: String) = dao.lastTrade(symbol)
 
     fun snapshots(since: Long) = db.orderDao().observeSnapshots(since)
 

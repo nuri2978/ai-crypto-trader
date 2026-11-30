@@ -19,6 +19,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import com.aicryptotrader.app.data.engine.BinanceProvider
@@ -98,6 +99,12 @@ class AiCryptoApp : Application() {
                         container.portfolioRepository.snapshot(prices)
                     }
                 }
+            }
+        }
+        // Switching automatic trading on acts immediately instead of at the next 15-minute check.
+        appScope.launch {
+            container.settingsRepository.settings.map { it.autoTrade }.distinctUntilChanged().drop(1).collect { on ->
+                if (on) runCatching { container.signalRepository.checkAll() }
             }
         }
         // Keep the background signal check in sync with the setting.

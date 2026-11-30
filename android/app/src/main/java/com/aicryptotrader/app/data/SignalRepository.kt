@@ -12,6 +12,7 @@ import com.aicryptotrader.app.domain.strategy.Reason
 import com.aicryptotrader.app.domain.strategy.Strategies
 import com.aicryptotrader.app.domain.strategy.StrategyContext
 import com.aicryptotrader.app.domain.strategy.StrategyId
+import com.aicryptotrader.app.ui.format.Fmt
 import com.aicryptotrader.app.domain.ml.ModelReport
 import com.aicryptotrader.app.domain.ml.Signal
 import com.aicryptotrader.app.domain.ml.Trainer
@@ -122,7 +123,12 @@ class SignalRepository(
                 last.time <= prev.candleTime -> false
                 else -> prev.signal != stance
             }
-            if (!changed) continue
+            if (!changed) {
+                // The bot must hold what the strategy holds, even if it was switched on (or the
+                // model trained / the strategy changed) while the stance was already LONG.
+                if (s.autoTrade) reconcile(report.symbol, strategy, ctx, pos, stance, p, last, s)?.let { out += it }
+                continue
+            }
 
             val signal = if (stance == LONG) Signal.BUY else Signal.SELL
             val reasons = withContext(Dispatchers.Default) { Strategies.explain(strategy, ctx) }
@@ -138,6 +144,47 @@ class SignalRepository(
             out += event
         }
         out
+    }
+
+    /**
+     * Without a fresh signal: buys when the strategy is LONG but the bot holds nothing and has
+     * not already traded this coin during the current LONG stretch (e.g. a take-profit/stop-loss
+     * exit — then it waits for the next entry, like the backtest); sells a position the bot
+     * itself opened when the strategy is FLAT. Only a filled order creates an event/notification.
+     */
+    private suspend fun reconcile(
+        symbol: String, strategy: StrategyId, ctx: StrategyContext, pos: IntArray, stance: String,
+        p: Double, last: com.aicryptotrader.app.domain.model.Candle, s: AppSettings,
+    ): SignalEvent? {
+        val held = portfolio.position(symbol)
+        val signal: Signal
+        val note: String
+        if (stance == LONG && held == null) {
+            var start = pos.lastIndex
+            while (start > 0 && pos[start - 1] == 1) start--
+            val stanceStart = ctx.candles[start].time
+            if (portfolio.tradesSince(symbol, stanceStart).isNotEmpty()) return null // already in & out this stretch
+            signal = Signal.BUY
+            note = "Strateji ${Fmt.dateTime(stanceStart + TF.millis)} tarihinden beri AL bölgesinde; bot pozisyon açtı (geç giriş)"
+        } else if (stance == FLAT && held != null && portfolio.lastTrade(symbol)?.let { it.side == "BUY" && it.source == "AUTO" } == true) {
+            signal = Signal.SELL
+            note = "Strateji NAKİT bölgesinde; botun açtığı pozisyon kapatıldı"
+        } else {
+            return null
+        }
+        val reasons = listOf(Reason(note, 0)) + withContext(Dispatchers.Default) { Strategies.explain(strategy, ctx) }
+        val base = SignalEvent(symbol, signal, p, last.close, last.time, strategy = strategy, reasons = reasons)
+        val trade = autoTrade(base, s)
+        if (trade !is PortfolioRepository.OrderResult.Filled) return null
+        val event = base.copy(autoTrade = trade)
+        dao.addEvent(
+            SignalEventEntity(
+                symbol = symbol, signal = signal.name, probability = p, price = last.close, candleTime = last.time,
+                createdAt = clock(), reason = reasons.joinToString("\n") { it.text }, strategy = strategy.name,
+            ),
+        )
+        if (!s.notificationsMuted(clock())) notifier.notify(event, silent = s.notifyMode == NotifyMode.SILENT)
+        return event
     }
 
     private suspend fun autoTrade(e: SignalEvent, s: AppSettings): PortfolioRepository.OrderResult? = when (e.signal) {

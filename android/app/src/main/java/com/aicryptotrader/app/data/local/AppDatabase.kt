@@ -325,6 +325,12 @@ interface PortfolioDao {
     @Query("SELECT * FROM trades ORDER BY time ASC, id ASC")
     suspend fun allTrades(): List<TradeEntity>
 
+    @Query("SELECT * FROM trades WHERE symbol = :symbol AND time >= :since ORDER BY time ASC, id ASC")
+    suspend fun tradesSince(symbol: String, since: Long): List<TradeEntity>
+
+    @Query("SELECT * FROM trades WHERE symbol = :symbol ORDER BY time DESC, id DESC LIMIT 1")
+    suspend fun lastTrade(symbol: String): TradeEntity?
+
     @Query("DELETE FROM positions")
     suspend fun clearPositions()
 

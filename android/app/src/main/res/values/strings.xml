@@ -255,7 +255,7 @@
     <string name="bot_exits_line">%1$s bot hedefleri: kâr al %2$s · zarar kes %3$s</string>
 
     <!-- V1.2: strategies -->
-    <string name="stance_long">AL · pozisyonda</string>
+    <string name="stance_long">AL bölgesi</string>
     <string name="stance_flat">NAKİTTE</string>
     <string name="why_now">Neden?</string>
     <string name="retrain_for_comparison">Strateji karşılaştırması ve kâr al önerisi için modeli yeniden eğitin.</string>
@@ -284,4 +284,8 @@
     <string name="notif_order_filled">%1$s adet @ %2$s (tetik %3$s).</string>
     <string name="notif_order_pnl">K/Z %1$s USDT.</string>
     <string name="notif_order_failed">Emir gerçekleşemedi (yetersiz nakit veya pozisyon yok).</string>
+    <string name="bot_holds">Portföyde %1$s pozisyonu var.</string>
+    <string name="bot_auto_off">Otomatik sanal işlem kapalı: bot sinyalleri yalnızca bildirir. Portföy sekmesinden açabilirsiniz.</string>
+    <string name="bot_will_buy">Strateji AL bölgesinde, portföyde pozisyon yok: bot bir sonraki kontrolde alacak (bu bölgede zaten alıp sattıysa yeni AL sinyalini bekler).</string>
+    <string name="bot_waiting">Strateji nakitte; bot yeni AL sinyalini bekliyor.</string>
 </resources>

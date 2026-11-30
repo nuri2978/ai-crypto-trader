@@ -139,34 +139,43 @@ class PortfolioAndSignalsTest {
     @Test fun notifiesOnStanceChangeWithReasonsAutoTradesWithTpSlAndRespectsMute() = runBlocking {
         signals.train("ETH/USDT")
         settings.setStrategyOverride("ETH/USDT", "ML")
-        settings.setAutoTrade(true, 50)
         settings.setExit("ETH/USDT", com.aicryptotrader.app.data.settings.ExitPref(5.0, 3.0))
 
-        // first evaluation only records the stance (no stale notification after training)
+        // auto-trading off: the first evaluation only records the stance
         forceThresholds("ETH/USDT", buy = 0.0, sell = -1.0) // ML always long
         assertTrue(signals.checkAll().isEmpty())
         assertEquals(SignalRepository.LONG, db.signalDao().state("ETH/USDT")!!.signal)
 
-        // previous candle was flat → BUY now
-        pretendPrevious("ETH/USDT", SignalRepository.FLAT)
+        // auto-trading switched on while the strategy is already LONG → the bot buys right away
+        settings.setAutoTrade(true, 50)
         val buy = signals.checkAll()
         assertEquals(listOf(Signal.BUY), buy.map { it.signal })
-        assertTrue("reasons explain the model", buy[0].reasons.isNotEmpty())
+        assertTrue("reasons explain the late entry", buy[0].reasons.first().text.contains("geç giriş"))
         assertEquals(1, notified.size)
         assertEquals(false, notified[0].second)
         val auto = buy[0].autoTrade as PortfolioRepository.OrderResult.Filled
         assertEquals(5_000.0, auto.trade.quantity * auto.trade.price + auto.trade.fee, 1e-6)
-        // the coin's TP/SL percentages were attached to the bot's position
         val open = db.orderDao().open()
         assertEquals(setOf("TAKE_PROFIT", "STOP_LOSS"), open.map { it.type }.toSet())
         assertEquals(setOf(5.0, 3.0), open.map { it.percent }.toSet())
         assertTrue(signals.events().first().first().reason.isNotBlank())
 
-        // same closed candle again → no duplicate
+        // holding → nothing more on the same candle
         assertTrue(signals.checkAll().isEmpty())
         assertEquals(1, notified.size)
 
-        // stance flips to flat on a newer candle → SELL (silent channel), auto-sold, TP/SL cancelled
+        // closed during this LONG stretch (like a take-profit) → no immediate re-buy
+        portfolio.sell("ETH/USDT", 1.0, 3_000.0)
+        assertTrue(db.orderDao().open().isEmpty()) // its TP/SL were cancelled
+        assertTrue(signals.checkAll().isEmpty())
+        assertNull(portfolio.position("ETH/USDT"))
+
+        // a genuine new entry signal (FLAT → LONG on a newer candle) buys again
+        pretendPrevious("ETH/USDT", SignalRepository.FLAT)
+        assertEquals(listOf(Signal.BUY), signals.checkAll().map { it.signal })
+        assertTrue(portfolio.position("ETH/USDT") != null)
+
+        // stance flips to FLAT → SELL on the silent channel, the bot's position is closed
         pretendPrevious("ETH/USDT", SignalRepository.LONG)
         forceThresholds("ETH/USDT", buy = 2.0, sell = 1.0) // ML never enters
         settings.setNotifyMode(NotifyMode.SILENT)
@@ -188,7 +197,22 @@ class PortfolioAndSignalsTest {
         pretendPrevious("ETH/USDT", SignalRepository.LONG)
         assertEquals(1, signals.checkAll().size)
         assertEquals(before, notified.size)
-        assertEquals(4, signals.events().first().size)
+        assertEquals(5, signals.events().first().size)
+    }
+
+    @Test fun botClosesItsOwnPositionWhenStrategyIsFlatButNotManualOnes() = runBlocking {
+        signals.train("BTC/USDT")
+        settings.setStrategyOverride("BTC/USDT", "ML")
+        forceThresholds("BTC/USDT", buy = 2.0, sell = 1.0) // always FLAT
+        signals.checkAll() // records FLAT
+        settings.setAutoTrade(true, 25)
+        portfolio.buy("BTC/USDT", 500.0, 90_000.0) // manual position
+        assertTrue(signals.checkAll().isEmpty())
+        assertTrue(portfolio.position("BTC/USDT") != null) // manual positions are left alone
+        portfolio.sell("BTC/USDT", 1.0, 90_000.0)
+        portfolio.buy("BTC/USDT", 500.0, 90_000.0, source = "AUTO") // e.g. bought by the bot earlier
+        assertEquals(listOf(Signal.SELL), signals.checkAll().map { it.signal })
+        assertNull(portfolio.position("BTC/USDT"))
     }
 
     @Test fun trainingComparesStrategiesAndSuggestsExits() = runBlocking {

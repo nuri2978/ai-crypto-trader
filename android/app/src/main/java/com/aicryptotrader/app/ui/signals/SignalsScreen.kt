@@ -73,6 +73,7 @@ fun SignalsScreen(viewModel: SignalsViewModel, contentPadding: PaddingValues) {
     val events by viewModel.events.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val ui by viewModel.ui.collectAsStateWithLifecycle()
+    val held by viewModel.held.collectAsStateWithLifecycle()
 
     Column(
         Modifier.fillMaxSize().padding(contentPadding).verticalScroll(rememberScrollState()).padding(12.dp).testTag("signals_screen"),
@@ -112,6 +113,8 @@ fun SignalsScreen(viewModel: SignalsViewModel, contentPadding: PaddingValues) {
                 onStrategy = { viewModel.setStrategy(symbol, it) },
                 onApplyExit = { tp, sl -> viewModel.applyExit(symbol, tp, sl) },
                 appliedExit = settings?.exitFor(symbol),
+                botHolds = symbol in held,
+                autoTrade = settings?.autoTrade ?: false,
             )
         }
 
@@ -156,6 +159,8 @@ private fun CoinSignalCard(
     onStrategy: (StrategyId?) -> Unit,
     onApplyExit: (Double, Double) -> Unit,
     appliedExit: ExitPref?,
+    botHolds: Boolean,
+    autoTrade: Boolean,
 ) {
     val base = symbol.substringBefore('/')
     val colors = TradingTheme.colors
@@ -175,6 +180,15 @@ private fun CoinSignalCard(
                     Text(stringResource(R.string.prob_up, Fmt.number(preview.probability * 100, 1)), style = MaterialTheme.typography.labelSmall.merge(NumberStyle))
                 }
             }
+        }
+        if (report != null && preview != null) {
+            val (text, col) = when {
+                botHolds -> stringResource(R.string.bot_holds, base) to colors.up
+                !autoTrade -> stringResource(R.string.bot_auto_off) to colors.warning
+                preview.long -> stringResource(R.string.bot_will_buy) to colors.neutral
+                else -> stringResource(R.string.bot_waiting) to colors.neutral
+            }
+            Text(text, color = col, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp).testTag("bot_status_$base"))
         }
         if (progress != null) {
             Spacer(Modifier.height(8.dp))

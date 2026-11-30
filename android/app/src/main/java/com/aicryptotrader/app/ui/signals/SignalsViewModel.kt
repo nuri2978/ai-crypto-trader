@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -39,7 +40,11 @@ data class SignalsUi(
 class SignalsViewModel(
     private val signals: SignalRepository,
     private val settingsRepo: SettingsRepository,
+    portfolio: com.aicryptotrader.app.data.PortfolioRepository,
 ) : ViewModel() {
+    /** Symbols the virtual portfolio currently holds. */
+    val held: StateFlow<Set<String>> = portfolio.positions.map { l -> l.map { it.symbol }.toSet() }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
     val symbols = MarketRepository.DEFAULT_SYMBOLS
     val models: StateFlow<Map<String, ModelReport>> = signals.models.stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
     val states: StateFlow<Map<String, SignalStateEntity>> = signals.states.stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
