@@ -95,6 +95,13 @@ Gereksinimler: JDK 17+, Android SDK (platform 35, build-tools 35). `local.proper
 
 **İmzalama:** `android/keystore.properties` dosyası varsa (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`) release APK bu anahtarla imzalanır; yoksa debug anahtarıyla imzalanır (kurulabilir, ama Play Store için uygun değildir). Güncellemelerin mevcut kurulumun üzerine yüklenebilmesi için aynı anahtarı saklayın.
 
+### GitHub Actions ile derleme
+
+Her push'ta `.github/workflows/build.yml`: backend testleri → release APK derleme + `apksigner` doğrulaması → birim ve Robolectric arayüz testleri → (main dalında, testler geçerse) APK `v1.0.0` GitHub Release'ine yüklenir:
+https://github.com/nuri2978/ai-crypto-trader/releases/tag/v1.0.0
+
+Kalıcı imza için depo ayarlarında (Settings → Secrets and variables → Actions) iki secret tanımlayın: `KEYSTORE_BASE64` (keystore dosyasının base64'ü) ve `KEYSTORE_PASSWORD` (anahtar alias'ı `aicryptotrader`). Tanımlı değilse her derleme runner'ın geçici debug anahtarıyla imzalanır; bu durumda yeni sürümü kurmadan önce eskisini kaldırmanız gerekir.
+
 ### Mimari
 
 ```
