@@ -47,6 +47,11 @@ data class AppSettings(
     val exits: Map<String, ExitPref> = emptyMap(),
     /** Per symbol: strategy the bot uses (StrategyId name); missing = the one chosen in training. */
     val strategyOverrides: Map<String, String> = emptyMap(),
+    /**
+     * Bot entry confirmation (%): after a BUY signal the bot waits for the price to turn up by
+     * this much from its lowest point since the signal before buying. 0 = buy on the signal.
+     */
+    val entryConfirmPct: Double = DEFAULT_CONFIRM_PCT,
 ) {
     fun exitFor(symbol: String) = exits[symbol] ?: ExitPref.DEFAULT
 
@@ -60,6 +65,8 @@ data class AppSettings(
         const val EMULATOR_HOST = "10.0.2.2"
         const val DEFAULT_REFRESH = 15
         val REFRESH_OPTIONS = listOf(5, 10, 15, 30, 60)
+        const val DEFAULT_CONFIRM_PCT = 0.5
+        val CONFIRM_OPTIONS = listOf(0.0, 0.5, 1.0, 2.0)
     }
 }
 
@@ -100,6 +107,7 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
         val TRAIN_MONTHS = intPreferencesKey("training_months")
         val EXITS = stringPreferencesKey("exit_prefs")
         val STRATEGIES = stringPreferencesKey("strategy_overrides")
+        val CONFIRM = stringPreferencesKey("entry_confirm_pct")
     }
 
     private val defaultHost: String = if (isEmulator()) AppSettings.EMULATOR_HOST else AppSettings.DEFAULT_LAN_HOST
@@ -122,6 +130,7 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
             strategyOverrides = p[Keys.STRATEGIES].orEmpty().split(';').mapNotNull { e ->
                 e.split('=').takeIf { it.size == 2 }?.let { it[0] to it[1] }
             }.toMap(),
+            entryConfirmPct = p[Keys.CONFIRM]?.toDoubleOrNull() ?: AppSettings.DEFAULT_CONFIRM_PCT,
         )
     }.distinctUntilChanged()
 
@@ -158,6 +167,8 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
         }
     }
 
+    suspend fun setEntryConfirm(pct: Double) { dataStore.edit { it[Keys.CONFIRM] = pct.coerceIn(0.0, 10.0).toString() } }
+
     suspend fun setTrainingMonths(months: Int) { dataStore.edit { it[Keys.TRAIN_MONTHS] = months.coerceIn(3, 36) } }
 
     /** null = automatic. */
@@ -183,19 +194,27 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) {
             Build.HARDWARE.contains("goldfish")
 }
 
-/** Take-profit / stop-loss in net percent after fees; null = not used. */
-data class ExitPref(val takeProfitPct: Double?, val stopLossPct: Double?) {
+/**
+ * Take-profit / stop-loss in net percent after fees; null = not used.
+ * [trailPct]: once the take-profit is reached, sell only after the price falls this many % from
+ * its peak (null = [DEFAULT_TRAIL_PCT], 0 = sell right at the target).
+ */
+data class ExitPref(val takeProfitPct: Double?, val stopLossPct: Double?, val trailPct: Double? = null) {
+    val effectiveTrail: Double get() = trailPct ?: DEFAULT_TRAIL_PCT
+
     companion object {
         val DEFAULT = ExitPref(null, null)
+        const val DEFAULT_TRAIL_PCT = 1.0
+        val TRAIL_OPTIONS = listOf(0.0, 1.0, 2.0, 3.0)
 
         fun encode(m: Map<String, ExitPref>) =
-            m.entries.joinToString(";") { (k, v) -> "$k=${v.takeProfitPct ?: ""}:${v.stopLossPct ?: ""}" }
+            m.entries.joinToString(";") { (k, v) -> "$k=${v.takeProfitPct ?: ""}:${v.stopLossPct ?: ""}:${v.trailPct ?: ""}" }
 
         fun decode(s: String?): Map<String, ExitPref> = s.orEmpty().split(';').mapNotNull { e ->
             val kv = e.split('=')
             if (kv.size != 2) return@mapNotNull null
             val parts = kv[1].split(':')
-            kv[0] to ExitPref(parts.getOrNull(0)?.toDoubleOrNull(), parts.getOrNull(1)?.toDoubleOrNull())
+            kv[0] to ExitPref(parts.getOrNull(0)?.toDoubleOrNull(), parts.getOrNull(1)?.toDoubleOrNull(), parts.getOrNull(2)?.toDoubleOrNull())
         }.toMap()
     }
 }

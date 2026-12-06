@@ -36,6 +36,8 @@ data class SignalEvent(
     val strategy: StrategyId = StrategyId.ML,
     /** Why: indicator values or the model's strongest feature contributions. */
     val reasons: List<Reason> = emptyList(),
+    /** V1.3: the bot did not buy yet; it waits for the price to turn up by this % (0 = not waiting). */
+    val awaitingConfirmPct: Double = 0.0,
 )
 
 /** Delivers signal notifications; implemented with Android notifications in the app, faked in tests. */
@@ -74,7 +76,7 @@ class SignalRepository(
         val months = settings.current().trainingMonths
         val (exchange, candles) = engine.history(symbol, TF, months * 30) { onProgress(it * 0.9f) }
         val report = withContext(Dispatchers.Default) {
-            Trainer.train(symbol, exchange.displayName, TF.code, candles, clock())
+            Trainer.train(symbol, exchange.displayName, TF.code, candles, clock(), confirmPct = settings.current().entryConfirmPct)
         }
         dao.saveModel(ModelEntity(symbol, json.encodeToString(ModelReport.serializer(), report), report.trainedAt))
         onProgress(1f)
@@ -133,7 +135,10 @@ class SignalRepository(
             val signal = if (stance == LONG) Signal.BUY else Signal.SELL
             val reasons = withContext(Dispatchers.Default) { Strategies.explain(strategy, ctx) }
             var event = SignalEvent(report.symbol, signal, p, last.close, last.time, strategy = strategy, reasons = reasons)
-            if (s.autoTrade) event = event.copy(autoTrade = autoTrade(event, s))
+            if (s.autoTrade) {
+                val r = autoTrade(event, s)
+                event = event.copy(autoTrade = r.result, awaitingConfirmPct = r.awaitingPct)
+            }
             dao.addEvent(
                 SignalEventEntity(
                     symbol = event.symbol, signal = signal.name, probability = p, price = last.close, candleTime = last.time,
@@ -159,11 +164,14 @@ class SignalRepository(
         val held = portfolio.position(symbol)
         val signal: Signal
         val note: String
+        if (stance == FLAT) orders?.cancelConfirmBuys(symbol)
         if (stance == LONG && held == null) {
             var start = pos.lastIndex
             while (start > 0 && pos[start - 1] == 1) start--
             val stanceStart = ctx.candles[start].time
             if (portfolio.tradesSince(symbol, stanceStart).isNotEmpty()) return null // already in & out this stretch
+            // Already waiting for the turn up — or the wait for this stretch ended (expired): like the backtest, no re-entry.
+            if (orders != null && orders.confirmBuysSince(symbol, stanceStart).isNotEmpty()) return null
             signal = Signal.BUY
             note = "Strateji ${Fmt.dateTime(stanceStart + TF.millis)} tarihinden beri AL bölgesinde; bot pozisyon açtı (geç giriş)"
         } else if (stance == FLAT && held != null && portfolio.lastTrade(symbol)?.let { it.side == "BUY" && it.source == "AUTO" } == true) {
@@ -172,11 +180,14 @@ class SignalRepository(
         } else {
             return null
         }
-        val reasons = listOf(Reason(note, 0)) + withContext(Dispatchers.Default) { Strategies.explain(strategy, ctx) }
-        val base = SignalEvent(symbol, signal, p, last.close, last.time, strategy = strategy, reasons = reasons)
-        val trade = autoTrade(base, s)
-        if (trade !is PortfolioRepository.OrderResult.Filled) return null
-        val event = base.copy(autoTrade = trade)
+        val base0 = SignalEvent(symbol, signal, p, last.close, last.time, strategy = strategy)
+        val r = autoTrade(base0, s)
+        if (r.result !is PortfolioRepository.OrderResult.Filled && r.awaitingPct <= 0) return null
+        val shownNote = if (r.awaitingPct > 0) {
+            "Strateji AL bölgesinde; bot dipten %${Fmt.number(r.awaitingPct, 1)} dönüş bekliyor (geç giriş)"
+        } else note
+        val reasons = listOf(Reason(shownNote, 0)) + withContext(Dispatchers.Default) { Strategies.explain(strategy, ctx) }
+        val event = base0.copy(autoTrade = r.result, awaitingConfirmPct = r.awaitingPct, reasons = reasons)
         dao.addEvent(
             SignalEventEntity(
                 symbol = symbol, signal = signal.name, probability = p, price = last.close, candleTime = last.time,
@@ -187,18 +198,39 @@ class SignalRepository(
         return event
     }
 
-    private suspend fun autoTrade(e: SignalEvent, s: AppSettings): PortfolioRepository.OrderResult? = when (e.signal) {
-        Signal.BUY -> if (portfolio.position(e.symbol) != null) null else {
+    private class AutoResult(val result: PortfolioRepository.OrderResult?, val awaitingPct: Double = 0.0)
+
+    /**
+     * BUY: with entry confirmation (and an order book of virtual orders) the bot does not buy at
+     * once — it places a CONFIRM_BUY that buys when the price turns up from its low; otherwise it
+     * buys now and applies the coin's TP/SL/trailing. SELL: sells everything and drops a wait.
+     */
+    private suspend fun autoTrade(e: SignalEvent, s: AppSettings): AutoResult = when (e.signal) {
+        Signal.BUY -> if (portfolio.position(e.symbol) != null) AutoResult(null) else {
             val cash = portfolio.ensureWallet().cash
-            portfolio.buy(e.symbol, cash * s.autoTradePct / 100.0, e.price, source = "AUTO").also { r ->
-                val exit = s.exitFor(e.symbol)
-                if (r is PortfolioRepository.OrderResult.Filled && (exit.takeProfitPct != null || exit.stopLossPct != null)) {
-                    orders?.setProtectionPercent(e.symbol, exit.takeProfitPct, exit.stopLossPct)
+            val amount = cash * s.autoTradePct / 100.0
+            if (orders != null && s.entryConfirmPct > 0) {
+                val placed = orders.placeConfirmBuy(e.symbol, e.price, amount, s.entryConfirmPct, note = e.strategy.name)
+                when (placed) {
+                    is OrderRepository.PlaceResult.Placed -> AutoResult(null, s.entryConfirmPct)
+                    is OrderRepository.PlaceResult.Rejected -> AutoResult(PortfolioRepository.OrderResult.Rejected(placed.reason))
                 }
+            } else {
+                AutoResult(
+                    portfolio.buy(e.symbol, amount, e.price, source = "AUTO").also { r ->
+                        val exit = s.exitFor(e.symbol)
+                        if (r is PortfolioRepository.OrderResult.Filled && (exit.takeProfitPct != null || exit.stopLossPct != null)) {
+                            orders?.setProtectionPercent(e.symbol, exit.takeProfitPct, exit.stopLossPct, exit.effectiveTrail)
+                        }
+                    },
+                )
             }
         }
-        Signal.SELL -> if (portfolio.position(e.symbol) == null) null else portfolio.sell(e.symbol, 1.0, e.price, source = "AUTO")
-        Signal.HOLD -> null
+        Signal.SELL -> {
+            orders?.cancelConfirmBuys(e.symbol)
+            AutoResult(if (portfolio.position(e.symbol) == null) null else portfolio.sell(e.symbol, 1.0, e.price, source = "AUTO"))
+        }
+        Signal.HOLD -> AutoResult(null)
     }
 
     companion object {

@@ -200,7 +200,7 @@ private fun AppNavHost(c: AppContainer, nav: NavHostController, padding: Padding
         }
         composable(Routes.SIGNALS) {
             val vm: SignalsViewModel = viewModel(factory = viewModelFactory {
-                initializer { SignalsViewModel(c.signalRepository, c.settingsRepository, c.portfolioRepository) }
+                initializer { SignalsViewModel(c.signalRepository, c.settingsRepository, c.portfolioRepository, c.orderRepository) }
             })
             SignalsScreen(vm, contentPadding = padding)
         }

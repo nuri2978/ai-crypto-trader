@@ -56,6 +56,8 @@ data class PortfolioUi(
     val takeProfitPct: String = "",
     val stopLossPct: String = "",
     val useForBot: Boolean = false,
+    /** Trailing distance after the take-profit is reached (0 = sell at the target). */
+    val trailPct: Double = ExitPref.DEFAULT_TRAIL_PCT,
     val tickers: Map<String, Ticker> = emptyMap(),
     val priceError: AppError? = null,
     val candles: List<Candle> = emptyList(),
@@ -141,6 +143,7 @@ class PortfolioViewModel(
             it.copy(
                 takeProfitPct = e.takeProfitPct?.let(::fmtPct) ?: "",
                 stopLossPct = e.stopLossPct?.let(::fmtPct) ?: "",
+                trailPct = e.effectiveTrail,
             )
         }
     }
@@ -166,6 +169,8 @@ class PortfolioViewModel(
     fun setTakeProfit(v: String) = _ui.update { it.copy(takeProfitPct = clean(v).take(6), feedback = null) }
     fun setStopLoss(v: String) = _ui.update { it.copy(stopLossPct = clean(v).take(5), feedback = null) }
     fun setUseForBot(b: Boolean) = _ui.update { it.copy(useForBot = b) }
+    fun setTrail(pct: Double) = _ui.update { it.copy(trailPct = pct, feedback = null) }
+    fun setEntryConfirm(pct: Double) = viewModelScope.launch { settingsRepo.setEntryConfirm(pct) }
     fun setAmountPct(pct: Int) {
         val cash = wallet.value?.cash ?: return
         _ui.update { it.copy(amount = "%.2f".format(Locale.US, cash * pct / 100.0), feedback = null) }
@@ -202,8 +207,8 @@ class PortfolioViewModel(
                     when (val r = portfolio.buy(u.selected, amount, px)) {
                         is PortfolioRepository.OrderResult.Filled -> {
                             val protect = u.tpValue != null || u.slValue != null
-                            if (protect) orders.setProtectionPercent(u.selected, u.tpValue, u.slValue)
-                            if (u.useForBot) settingsRepo.setExit(u.selected, ExitPref(u.tpValue, u.slValue))
+                            if (protect) orders.setProtectionPercent(u.selected, u.tpValue, u.slValue, u.trailPct)
+                            if (u.useForBot) settingsRepo.setExit(u.selected, ExitPref(u.tpValue, u.slValue, u.trailPct))
                             show(OrderFeedback.Done(r.trade, protect))
                         }
                         is PortfolioRepository.OrderResult.Rejected -> reject(r.reason)
@@ -225,8 +230,8 @@ class PortfolioViewModel(
     fun saveProtection() {
         val u = _ui.value
         viewModelScope.launch {
-            val r = orders.setProtectionPercent(u.selected, u.tpValue, u.slValue)
-            if (u.useForBot) settingsRepo.setExit(u.selected, ExitPref(u.tpValue, u.slValue))
+            val r = orders.setProtectionPercent(u.selected, u.tpValue, u.slValue, u.trailPct)
+            if (u.useForBot) settingsRepo.setExit(u.selected, ExitPref(u.tpValue, u.slValue, u.trailPct))
             val rejected = r.filterIsInstance<OrderRepository.PlaceResult.Rejected>().firstOrNull()
             if (rejected != null) reject(rejected.reason) else show(OrderFeedback.ProtectionSaved(u.tpValue, u.slValue))
         }

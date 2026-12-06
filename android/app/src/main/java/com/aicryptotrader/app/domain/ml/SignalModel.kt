@@ -169,6 +169,7 @@ object Trainer {
     const val VALIDATION_FRACTION = 0.2
     val TP_GRID = listOf(0.0, 1.0, 2.0, 3.0, 5.0, 8.0, 10.0, 15.0)
     val SL_GRID = listOf(0.0, 1.0, 2.0, 3.0, 5.0, 8.0, 10.0)
+    val TRAIL_GRID = listOf(0.0, 1.0, 2.0, 3.0)
 
     /**
      * Chronological three-way split — the model never sees later data:
@@ -179,7 +180,7 @@ object Trainer {
      *  - newest 20 % (test): touched only once, to report honest results.
      * [HORIZON] rows are purged at each boundary so labels never peek across it.
      */
-    fun train(symbol: String, exchange: String, timeframe: String, candles: List<Candle>, now: Long): ModelReport {
+    fun train(symbol: String, exchange: String, timeframe: String, candles: List<Candle>, now: Long, confirmPct: Double = 0.0): ModelReport {
         require(candles.size >= Features.WARMUP + 500) { "not enough history (${candles.size})" }
         val feats = Features.build(candles)
         val labels = Labels.build(candles, HORIZON, MIN_MOVE_PCT)
@@ -208,8 +209,8 @@ object Trainer {
         val results = StrategyId.entries.map { id ->
             StrategyResult(
                 id,
-                Strategies.evaluate(id, candles, positions.getValue(id), vFrom, vTo),
-                Strategies.evaluate(id, candles, positions.getValue(id), tFrom, tTo),
+                Strategies.evaluate(id, candles, positions.getValue(id), vFrom, vTo, confirmPct = confirmPct),
+                Strategies.evaluate(id, candles, positions.getValue(id), tFrom, tTo, confirmPct = confirmPct),
             )
         }
         val candidates = results.filter { it.id.selectable && it.validation.trades >= 3 }
@@ -217,15 +218,19 @@ object Trainer {
 
         // ---- take-profit / stop-loss grid for the selected strategy (validation only) ----
         val selPos = positions.getValue(selected)
-        val grid = TP_GRID.flatMap { tp -> SL_GRID.map { sl -> tp to sl } }.map { (tp, sl) ->
-            Triple(tp, sl, Strategies.evaluate(selected, candles, selPos, vFrom, vTo, tp, sl))
-        }.filter { it.third.trades >= 3 }
-        val best = grid.maxByOrNull { it.third.sharpe }
-        val exit = best?.let { (tp, sl, v) ->
+        val grid = TP_GRID.flatMap { tp -> SL_GRID.flatMap { sl -> (if (tp > 0) TRAIL_GRID else listOf(0.0)).map { tr -> Triple(tp, sl, tr) } } }
+            .map { (tp, sl, tr) -> Pair(Triple(tp, sl, tr), Strategies.evaluate(selected, candles, selPos, vFrom, vTo, tp, sl, trailPct = tr, confirmPct = confirmPct)) }
+            .filter { it.second.trades >= 3 }
+        val best = grid.maxByOrNull { it.second.sharpe }
+        val exit = best?.let { (p, v) ->
+            val (tp, sl, tr) = p
             ExitSuggestion(
                 tp, sl, v,
-                Strategies.evaluate(selected, candles, selPos, tFrom, tTo, tp, sl),
+                Strategies.evaluate(selected, candles, selPos, tFrom, tTo, tp, sl, trailPct = tr, confirmPct = confirmPct),
                 results.first { it.id == selected }.test,
+                trailPct = tr,
+                confirmPct = confirmPct,
+                testImmediate = Strategies.evaluate(selected, candles, selPos, tFrom, tTo),
             )
         }
 

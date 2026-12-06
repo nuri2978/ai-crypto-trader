@@ -103,6 +103,63 @@ class OrdersAndMigrationTest {
         assertTrue(st.feesPaid > 1.0)
     }
 
+    @Test fun trailingTakeProfitWaitsForTheTurnDownAfterTheTarget() = runBlocking {
+        portfolio.buy("BTC/USDT", 1_000.0, 100.0)
+        orders.setProtectionPercent("BTC/USDT", 5.0, 3.0, trailPct = 2.0)
+        val tp = db.orderDao().open().first { it.type == "TAKE_PROFIT" }
+        assertEquals(2.0, tp.trailPct, 0.0)
+        // target reached: no sale, the peak starts being followed
+        assertTrue(orders.evaluate(mapOf("BTC/USDT" to tp.triggerPrice)).isEmpty())
+        assertEquals(tp.triggerPrice, db.orderDao().byId(tp.id)!!.peak, 1e-9)
+        // the rise continues → new peak
+        assertTrue(orders.evaluate(mapOf("BTC/USDT" to 120.0)).isEmpty())
+        assertEquals(120.0, db.orderDao().byId(tp.id)!!.peak, 1e-9)
+        // small dip (1 %) → still held
+        assertTrue(orders.evaluate(mapOf("BTC/USDT" to 118.8)).isEmpty())
+        assertTrue(portfolio.position("BTC/USDT") != null)
+        // 2 % below the peak → sold, well above the original target
+        val fill = orders.evaluate(mapOf("BTC/USDT" to 117.5)).single()
+        assertEquals("FILLED", fill.order.status)
+        assertTrue(fill.trade!!.realizedPnl > 1_000.0 * 0.05)
+        assertNull(portfolio.position("BTC/USDT"))
+        assertTrue(db.orderDao().open().isEmpty()) // stop-loss cancelled (OCO)
+    }
+
+    @Test fun confirmBuyWaitsForTheBounceFromTheLowAndExpires() = runBlocking {
+        var now = 1_000_000L
+        val o2 = OrderRepository(db, portfolio, clock = { now })
+        o2.exitProvider = { com.aicryptotrader.app.data.settings.ExitPref(5.0, null, 1.0) }
+        val placed = o2.placeConfirmBuy("ETH/USDT", 100.0, 1_000.0, 1.0, note = "ML")
+        assertTrue(placed is OrderRepository.PlaceResult.Placed)
+        // a second request while waiting does not create another order
+        o2.placeConfirmBuy("ETH/USDT", 100.0, 1_000.0, 1.0, note = "ML")
+        assertEquals(1, db.orderDao().open().size)
+        // falling: no buy, the low is tracked
+        assertTrue(o2.evaluate(mapOf("ETH/USDT" to 97.0)).isEmpty())
+        assertTrue(o2.evaluate(mapOf("ETH/USDT" to 95.0)).isEmpty())
+        assertEquals(95.0, o2.openConfirmBuy("ETH/USDT")!!.triggerPrice, 1e-9)
+        // a 0.5 % bounce is not enough
+        assertTrue(o2.evaluate(mapOf("ETH/USDT" to 95.5)).isEmpty())
+        assertNull(portfolio.position("ETH/USDT"))
+        // 1 % above the low → bought, the coin's exits are attached (with trailing)
+        val fill = o2.evaluate(mapOf("ETH/USDT" to 96.0)).single()
+        assertEquals("BUY", fill.trade!!.side)
+        assertEquals("AUTO", fill.trade!!.source)
+        assertEquals(96.0, fill.trade!!.price, 1e-9)
+        val tp = db.orderDao().open().single()
+        assertEquals("TAKE_PROFIT", tp.type)
+        assertEquals(1.0, tp.trailPct, 0.0)
+
+        // a wait that never sees the turn expires after 48 h
+        o2.placeConfirmBuy("SOL/USDT", 150.0, 500.0, 1.0, note = "ML")
+        now += 49L * 3_600_000
+        assertTrue(o2.evaluate(mapOf("SOL/USDT" to 160.0)).isEmpty())
+        val expired = o2.confirmBuysSince("SOL/USDT", 0).single()
+        assertEquals("CANCELLED", expired.status)
+        assertEquals(OrderRepository.NOTE_EXPIRED, expired.note)
+        assertNull(portfolio.position("SOL/USDT"))
+    }
+
     /** V1.1 (schema 4) → V1.2 (schema 5) keeps the wallet, positions, trades and models. */
     @Test fun migrationFrom4KeepsUserData() {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
@@ -119,7 +176,7 @@ class OrdersAndMigrationTest {
         raw.version = 4
         raw.close()
 
-        val migrated = Room.databaseBuilder(ctx, AppDatabase::class.java, name).addMigrations(AppDatabase.MIGRATION_4_5).allowMainThreadQueries().build()
+        val migrated = Room.databaseBuilder(ctx, AppDatabase::class.java, name).addMigrations(AppDatabase.MIGRATION_4_5, AppDatabase.MIGRATION_5_6).allowMainThreadQueries().build()
         runBlocking {
             assertEquals(7_000.0, migrated.portfolioDao().wallet()!!.cash, 1e-9)
             val pos = migrated.portfolioDao().position("BTC/USDT")!!
@@ -132,6 +189,16 @@ class OrdersAndMigrationTest {
             assertEquals("ML", ev.strategy)
             assertEquals("", ev.reason)
             assertTrue(migrated.orderDao().open().isEmpty())
+            // V1.3 columns exist with their defaults
+            val id = migrated.orderDao().insert(
+                com.aicryptotrader.app.data.local.PendingOrderEntity(
+                    symbol = "BTC/USDT", type = "TAKE_PROFIT", triggerPrice = 70_000.0, amountUsdt = 0.0, fraction = 1.0,
+                    status = "OPEN", createdAt = 1, closedAt = 0, tradeId = 0, note = "",
+                ),
+            )
+            val o = migrated.orderDao().byId(id)!!
+            assertEquals(0.0, o.peak, 0.0)
+            assertEquals(0.0, o.trailPct, 0.0)
         }
         migrated.close()
     }

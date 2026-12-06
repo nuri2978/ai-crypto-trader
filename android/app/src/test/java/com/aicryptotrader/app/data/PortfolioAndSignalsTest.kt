@@ -41,6 +41,7 @@ class PortfolioAndSignalsTest {
     private lateinit var fake: FakeBackend
     private lateinit var settings: SettingsRepository
     private lateinit var signals: SignalRepository
+    private lateinit var orders: OrderRepository
     private val notified = mutableListOf<Pair<SignalEvent, Boolean>>()
 
     @Before fun setUp() = runBlocking {
@@ -53,7 +54,8 @@ class PortfolioAndSignalsTest {
         settings.setExchange(Exchange.GATE)
         settings.setTrainingMonths(6)
         val engine = LocalMarketEngine(db.engineCandleDao(), listOf(GateProvider(HttpJson(MarketApiFactory.defaultClient())) { fake.baseUrl }), { settings.current().exchange })
-        val orders = OrderRepository(db, portfolio)
+        orders = OrderRepository(db, portfolio)
+        orders.exitProvider = { settings.current().exitFor(it) }
         portfolio.afterBuy = { orders.refreshPercentOrders(it) }
         portfolio.afterSell = { orders.cancelOrphans(it) }
         signals = SignalRepository(db, engine, settings, portfolio, object : SignalNotifier {
@@ -140,6 +142,7 @@ class PortfolioAndSignalsTest {
         signals.train("ETH/USDT")
         settings.setStrategyOverride("ETH/USDT", "ML")
         settings.setExit("ETH/USDT", com.aicryptotrader.app.data.settings.ExitPref(5.0, 3.0))
+        settings.setEntryConfirm(0.0) // buy right on the signal (confirmation is tested separately)
 
         // auto-trading off: the first evaluation only records the stance
         forceThresholds("ETH/USDT", buy = 0.0, sell = -1.0) // ML always long
@@ -198,6 +201,56 @@ class PortfolioAndSignalsTest {
         assertEquals(1, signals.checkAll().size)
         assertEquals(before, notified.size)
         assertEquals(5, signals.events().first().size)
+    }
+
+    @Test fun botWaitsForTheTurnUpBeforeBuyingAndDropsTheWaitWhenFlat() = runBlocking {
+        signals.train("ETH/USDT")
+        settings.setStrategyOverride("ETH/USDT", "ML")
+        settings.setExit("ETH/USDT", com.aicryptotrader.app.data.settings.ExitPref(5.0, null, 2.0))
+        settings.setEntryConfirm(1.0)
+        forceThresholds("ETH/USDT", buy = 0.0, sell = -1.0) // always long
+        signals.checkAll()
+        settings.setAutoTrade(true, 50)
+
+        // the strategy is LONG, but the bot does not buy yet: it waits for a 1 % turn up
+        val ev = signals.checkAll().single()
+        assertEquals(Signal.BUY, ev.signal)
+        assertNull(ev.autoTrade)
+        assertEquals(1.0, ev.awaitingConfirmPct, 0.0)
+        assertTrue(ev.reasons.first().text.contains("dönüş"))
+        assertNull(portfolio.position("ETH/USDT"))
+        val wait = orders.openConfirmBuy("ETH/USDT")!!
+        assertEquals(ev.price, wait.triggerPrice, 1e-9)
+        assertTrue(signals.checkAll().isEmpty()) // still waiting, no duplicate
+        assertEquals(1, db.orderDao().open().size)
+
+        // price keeps falling, then turns up 1 % from the low → bought
+        val low = ev.price * 0.95
+        assertTrue(orders.evaluate(mapOf("ETH/USDT" to low)).isEmpty())
+        assertEquals(1, orders.evaluate(mapOf("ETH/USDT" to low * 1.011)).size)
+        val pos = portfolio.position("ETH/USDT")!!
+        assertEquals("AUTO", portfolio.lastTrade("ETH/USDT")!!.source)
+        val tp = db.orderDao().open().single { it.type == "TAKE_PROFIT" }
+        assertEquals(2.0, tp.trailPct, 0.0)
+        assertTrue(pos.avgPrice < ev.price) // bought cheaper than at the signal
+
+        // the stance flips to FLAT → the bot sells its position
+        pretendPrevious("ETH/USDT", SignalRepository.LONG)
+        forceThresholds("ETH/USDT", buy = 2.0, sell = 1.0)
+        assertEquals(listOf(Signal.SELL), signals.checkAll().map { it.signal })
+        assertNull(portfolio.position("ETH/USDT"))
+
+        // a new LONG stance starts another wait; going FLAT before the turn cancels it
+        forceThresholds("ETH/USDT", buy = 0.0, sell = -1.0)
+        pretendPrevious("ETH/USDT", SignalRepository.FLAT)
+        assertEquals(1.0, signals.checkAll().single().awaitingConfirmPct, 0.0)
+        val w2 = orders.openConfirmBuy("ETH/USDT")!!
+        forceThresholds("ETH/USDT", buy = 2.0, sell = 1.0)
+        pretendPrevious("ETH/USDT", SignalRepository.LONG)
+        signals.checkAll()
+        assertNull(orders.openConfirmBuy("ETH/USDT"))
+        assertEquals(OrderRepository.NOTE_SIGNAL_GONE, db.orderDao().byId(w2.id)!!.note)
+        assertNull(portfolio.position("ETH/USDT"))
     }
 
     @Test fun botClosesItsOwnPositionWhenStrategyIsFlatButNotManualOnes() = runBlocking {

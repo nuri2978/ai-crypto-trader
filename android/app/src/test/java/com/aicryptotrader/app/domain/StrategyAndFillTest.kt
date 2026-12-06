@@ -46,6 +46,57 @@ class StrategyAndFillTest {
         assertEquals(5.0, m.returnPct, 1e-9)
     }
 
+    @Test fun trailingTakeProfitRidesTheRiseAndSellsOnTheTurnDown() {
+        val flat = c(100.0, 100.0, 100.0, 100.0)
+        val candles = listOf(
+            flat, flat,
+            c(100.0, 106.0, 100.0, 105.5), // target (≈ +5.2 % gross) reached, close above the trail stop
+            c(105.5, 112.0, 105.0, 111.0), // keeps rising → peak 112
+            c(111.0, 111.5, 108.0, 109.0), // 2 % below 112 = 109.76 → sold there
+            c(109.0, 109.0, 109.0, 109.0),
+        )
+        val pos = IntArray(candles.size) { 1 }
+        val fixed = Strategies.evaluate(StrategyId.EMA_CROSS, candles, pos, 1, candles.size, takeProfitPct = 5.0)
+        val trail = Strategies.evaluate(StrategyId.EMA_CROSS, candles, pos, 1, candles.size, takeProfitPct = 5.0, trailPct = 2.0)
+        assertEquals(5.0, fixed.returnPct, 1e-9)
+        assertEquals(1, trail.trades)
+        assertEquals(((1 - f) * (112.0 * 0.98 / 100.0) * (1 - f) - 1) * 100, trail.returnPct, 1e-9)
+        assertTrue(trail.returnPct > fixed.returnPct)
+    }
+
+    @Test fun trailingStopGapFillsAtOpen() {
+        val flat = c(100.0, 100.0, 100.0, 100.0)
+        val candles = listOf(flat, flat, c(100.0, 110.0, 100.0, 109.0), c(100.0, 101.0, 99.0, 100.0), flat)
+        val m = Strategies.evaluate(StrategyId.EMA_CROSS, candles, IntArray(5) { 1 }, 1, 5, takeProfitPct = 5.0, trailPct = 2.0)
+        assertEquals(((1 - f) * 1.0 * (1 - f) - 1) * 100, m.returnPct, 1e-9) // gap down: out at the open (100)
+    }
+
+    @Test fun entryConfirmationBuysOnlyAfterTheTurnUpFromTheLow() {
+        val candles = listOf(
+            c(100.0, 100.0, 100.0, 100.0),
+            c(100.0, 100.0, 100.0, 100.0), // signal bar (close 100): waiting starts
+            c(100.0, 100.0, 95.0, 95.5),   // falling knife: no buy (95 × 1.01 = 95.95)
+            c(96.0, 96.5, 94.0, 94.5),     // new low 94
+            c(94.5, 95.5, 94.5, 95.2),     // 94 × 1.01 = 94.94 → buy at 95.2
+            c(95.2, 99.0, 95.0, 99.0),
+            c(99.0, 99.0, 99.0, 99.0),
+        )
+        val pos = IntArray(candles.size).also { for (i in 1 until it.size) it[i] = 1 }
+        val now = Strategies.evaluate(StrategyId.EMA_CROSS, candles, pos, 1, candles.size)
+        val confirmed = Strategies.evaluate(StrategyId.EMA_CROSS, candles, pos, 1, candles.size, confirmPct = 1.0)
+        assertEquals(((1 - f) * 0.99 * (1 - f) - 1) * 100, now.returnPct, 1e-9)
+        assertEquals(((1 - f) * (99.0 / 95.2) * (1 - f) - 1) * 100, confirmed.returnPct, 1e-9)
+        assertEquals(1, confirmed.trades)
+    }
+
+    @Test fun entryConfirmationIsDroppedWhenTheStrategyLeaves() {
+        val candles = listOf(100.0, 100.0, 98.0, 97.0, 99.0, 99.0).map { c(it, it, it, it) }
+        // signal on bar 1 only, never confirmed while LONG → no trade
+        val m = Strategies.evaluate(StrategyId.EMA_CROSS, candles, intArrayOf(0, 1, 1, 0, 0, 0), 1, 6, confirmPct = 1.0)
+        assertEquals(0, m.trades)
+        assertEquals(0.0, m.returnPct, 1e-12)
+    }
+
     @Test fun buyAndHoldAndFlatBaseline() {
         val candles = listOf(100.0, 100.0, 110.0, 121.0).map { c(it, it, it, it) }
         val bh = Strategies.evaluate(StrategyId.BUY_HOLD, candles, IntArray(4), 1, 4)

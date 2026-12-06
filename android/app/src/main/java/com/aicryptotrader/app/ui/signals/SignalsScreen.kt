@@ -74,6 +74,7 @@ fun SignalsScreen(viewModel: SignalsViewModel, contentPadding: PaddingValues) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val ui by viewModel.ui.collectAsStateWithLifecycle()
     val held by viewModel.held.collectAsStateWithLifecycle()
+    val waiting by viewModel.waiting.collectAsStateWithLifecycle()
 
     Column(
         Modifier.fillMaxSize().padding(contentPadding).verticalScroll(rememberScrollState()).padding(12.dp).testTag("signals_screen"),
@@ -111,9 +112,10 @@ fun SignalsScreen(viewModel: SignalsViewModel, contentPadding: PaddingValues) {
                 error = ui.trainErrors[symbol]?.let { errorText(it) },
                 onTrain = { viewModel.train(symbol) },
                 onStrategy = { viewModel.setStrategy(symbol, it) },
-                onApplyExit = { tp, sl -> viewModel.applyExit(symbol, tp, sl) },
+                onApplyExit = { tp, sl, tr -> viewModel.applyExit(symbol, tp, sl, tr) },
                 appliedExit = settings?.exitFor(symbol),
                 botHolds = symbol in held,
+                waitingBuyAt = waiting[symbol]?.let { it.triggerPrice * (1 + it.percent / 100) },
                 autoTrade = settings?.autoTrade ?: false,
             )
         }
@@ -157,9 +159,10 @@ private fun CoinSignalCard(
     error: String?,
     onTrain: () -> Unit,
     onStrategy: (StrategyId?) -> Unit,
-    onApplyExit: (Double, Double) -> Unit,
+    onApplyExit: (Double, Double, Double) -> Unit,
     appliedExit: ExitPref?,
     botHolds: Boolean,
+    waitingBuyAt: Double?,
     autoTrade: Boolean,
 ) {
     val base = symbol.substringBefore('/')
@@ -184,6 +187,7 @@ private fun CoinSignalCard(
         if (report != null && preview != null) {
             val (text, col) = when {
                 botHolds -> stringResource(R.string.bot_holds, base) to colors.up
+                waitingBuyAt != null && autoTrade -> stringResource(R.string.bot_confirm_waiting, Fmt.price(waitingBuyAt)) to colors.warning
                 !autoTrade -> stringResource(R.string.bot_auto_off) to colors.warning
                 preview.long -> stringResource(R.string.bot_will_buy) to colors.neutral
                 else -> stringResource(R.string.bot_waiting) to colors.neutral
@@ -313,21 +317,35 @@ private fun StrategyComparison(report: ModelReport, active: StrategyId, override
 }
 
 @Composable
-private fun ExitSuggestionView(ex: ExitSuggestion, applied: ExitPref?, onApply: (Double, Double) -> Unit, base: String) {
+private fun ExitSuggestionView(ex: ExitSuggestion, applied: ExitPref?, onApply: (Double, Double, Double) -> Unit, base: String) {
     val colors = TradingTheme.colors
     HorizontalDivider(Modifier.padding(vertical = 8.dp))
     Column(Modifier.testTag("exit_suggestion_$base")) {
         Text(stringResource(R.string.exit_suggestion_title), style = MaterialTheme.typography.titleSmall)
         val tp = if (ex.takeProfitPct > 0) "+%" + Fmt.number(ex.takeProfitPct, 0) else stringResource(R.string.none)
         val sl = if (ex.stopLossPct > 0) "−%" + Fmt.number(ex.stopLossPct, 0) else stringResource(R.string.none)
-        Text(stringResource(R.string.exit_suggestion, tp, sl), style = MaterialTheme.typography.bodyMedium.merge(NumberStyle), fontWeight = FontWeight.SemiBold)
+        val trail = if (ex.takeProfitPct > 0 && ex.trailPct > 0) " · " + stringResource(R.string.trail_short, Fmt.number(ex.trailPct, 0)) else ""
+        Text(stringResource(R.string.exit_suggestion, tp, sl) + trail, style = MaterialTheme.typography.bodyMedium.merge(NumberStyle), fontWeight = FontWeight.SemiBold)
         val better = ex.test.returnPct > ex.testWithoutExits.returnPct
         Text(
             stringResource(R.string.exit_suggestion_result, Fmt.percent(ex.test.returnPct), Fmt.percent(ex.testWithoutExits.returnPct), ex.test.trades, Fmt.number(ex.test.winRatePct, 0)),
             style = MaterialTheme.typography.labelSmall.merge(NumberStyle), color = if (better) colors.up else colors.warning,
         )
-        val isApplied = applied != null && applied.takeProfitPct == ex.takeProfitPct.takeIf { it > 0 } && applied.stopLossPct == ex.stopLossPct.takeIf { it > 0 }
-        TextButton(onClick = { onApply(ex.takeProfitPct, ex.stopLossPct) }, enabled = !isApplied, modifier = Modifier.testTag("apply_exit_$base")) {
+        ex.testImmediate?.let { imm ->
+            val wins = ex.test.returnPct > imm.returnPct
+            Text(
+                stringResource(
+                    R.string.exit_vs_immediate,
+                    if (ex.confirmPct > 0) "%" + Fmt.number(ex.confirmPct, 1) else stringResource(R.string.off_short),
+                    Fmt.percent(ex.test.returnPct), Fmt.percent(imm.returnPct),
+                ),
+                style = MaterialTheme.typography.labelSmall.merge(NumberStyle), color = if (wins) colors.up else colors.warning,
+                modifier = Modifier.testTag("exit_vs_immediate_$base"),
+            )
+        }
+        val isApplied = applied != null && applied.takeProfitPct == ex.takeProfitPct.takeIf { it > 0 } &&
+            applied.stopLossPct == ex.stopLossPct.takeIf { it > 0 } && (ex.takeProfitPct <= 0 || applied.effectiveTrail == ex.trailPct)
+        TextButton(onClick = { onApply(ex.takeProfitPct, ex.stopLossPct, ex.trailPct) }, enabled = !isApplied, modifier = Modifier.testTag("apply_exit_$base")) {
             Text(stringResource(if (isApplied) R.string.exit_applied else R.string.apply_exit))
         }
     }

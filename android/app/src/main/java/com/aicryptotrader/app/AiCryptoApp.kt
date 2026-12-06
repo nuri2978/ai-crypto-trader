@@ -63,6 +63,7 @@ class AppContainer(context: Context, inMemoryDb: Boolean = false) {
     @Volatile var notifier: SignalNotifier = AndroidSignalNotifier(context)
     val orderRepository = OrderRepository(database, portfolioRepository).also { repo ->
         portfolioRepository.afterBuy = { symbol -> repo.refreshPercentOrders(symbol) }
+        repo.exitProvider = { symbol -> settingsRepository.current().exitFor(symbol) }
         portfolioRepository.afterSell = { symbol -> repo.cancelOrphans(symbol) }
         repo.listener = object : OrderFillListener {
             override suspend fun onFills(fills: List<OrderFill>) {

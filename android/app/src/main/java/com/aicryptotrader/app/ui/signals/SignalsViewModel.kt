@@ -41,7 +41,14 @@ class SignalsViewModel(
     private val signals: SignalRepository,
     private val settingsRepo: SettingsRepository,
     portfolio: com.aicryptotrader.app.data.PortfolioRepository,
+    orders: com.aicryptotrader.app.data.OrderRepository? = null,
 ) : ViewModel() {
+    /** symbol → open entry-confirmation wait (bot waits for the turn up before buying). */
+    val waiting: StateFlow<Map<String, com.aicryptotrader.app.data.local.PendingOrderEntity>> =
+        (orders?.orders() ?: kotlinx.coroutines.flow.flowOf(emptyList())).map { l ->
+            l.filter { it.status == com.aicryptotrader.app.data.OrderRepository.OPEN && it.type == com.aicryptotrader.app.data.OrderType.CONFIRM_BUY.name }
+                .associateBy { it.symbol }
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
     /** Symbols the virtual portfolio currently holds. */
     val held: StateFlow<Set<String>> = portfolio.positions.map { l -> l.map { it.symbol }.toSet() }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
@@ -64,8 +71,8 @@ class SignalsViewModel(
         refreshPreviews()
     }
 
-    fun applyExit(symbol: String, tp: Double, sl: Double) = viewModelScope.launch {
-        settingsRepo.setExit(symbol, ExitPref(tp.takeIf { it > 0 }, sl.takeIf { it > 0 }))
+    fun applyExit(symbol: String, tp: Double, sl: Double, trail: Double = 0.0) = viewModelScope.launch {
+        settingsRepo.setExit(symbol, ExitPref(tp.takeIf { it > 0 }, sl.takeIf { it > 0 }, trail.coerceAtLeast(0.0)))
     }
 
     /** Recomputes each trained symbol's current stance and reasons (no notifications). */

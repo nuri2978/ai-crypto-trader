@@ -288,4 +288,22 @@
     <string name="bot_auto_off">Otomatik sanal işlem kapalı: bot sinyalleri yalnızca bildirir. Portföy sekmesinden açabilirsiniz.</string>
     <string name="bot_will_buy">Strateji AL bölgesinde, portföyde pozisyon yok: bot bir sonraki kontrolde alacak (bu bölgede zaten alıp sattıysa yeni AL sinyalini bekler).</string>
     <string name="bot_waiting">Strateji nakitte; bot yeni AL sinyalini bekliyor.</string>
+    <!-- V1.3: entry confirmation + trailing take-profit -->
+    <string name="off_short">Kapalı</string>
+    <string name="order_confirm_buy">Onaylı alış</string>
+    <string name="order_trailing_tp">İz süren kâr al</string>
+    <string name="confirm_bounce">dipten +%%%1$s dönüşte al</string>
+    <string name="confirm_state">En düşük %1$s · alış ≥ %2$s</string>
+    <string name="confirm_title">Alımda dönüş onayı</string>
+    <string name="confirm_desc">AL sinyalinde bot hemen almaz: sinyalden sonraki en düşük fiyatı izler, fiyat bu dipten %%%1$s yükselince (dönüş başlayınca) alır. 48 saat içinde dönüş olmazsa ya da strateji nakde geçerse bekleme iptal olur.</string>
+    <string name="confirm_off_desc">Kapalı: bot AL sinyalinde hemen alır.</string>
+    <string name="trail_title">Hedefe ulaşınca</string>
+    <string name="trail_desc">Hedef kâra ulaşınca hemen satmaz; en yüksek fiyatı izler ve fiyat tepeden %%%1$s düşünce satar. Yükseliş sürerse kâr büyür, ama satış hedefin biraz altında da gerçekleşebilir.</string>
+    <string name="trail_off_desc">Kapalı: hedef kâra ulaşınca hemen satar.</string>
+    <string name="trail_short">tepeden −%%%1$s izle</string>
+    <string name="trail_pending">Hedef bekleniyor; ulaşınca tepeden −%%%1$s izlenecek</string>
+    <string name="trail_active">Hedef aşıldı · tepe %1$s · satış ≤ %2$s</string>
+    <string name="bot_confirm_waiting">Strateji AL bölgesinde; bot hemen almadı, dönüş bekliyor: fiyat %1$s üstüne çıkınca alacak.</string>
+    <string name="notif_auto_waiting">Bot hemen almadı: fiyat dipten %%%1$s yükselince (dönüş onayı) alacak.</string>
+    <string name="exit_vs_immediate">Dönüş onayı %1$s + bu hedeflerle test: %2$s · sinyalde hemen al-sat: %3$s</string>
 </resources>

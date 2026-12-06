@@ -306,6 +306,8 @@ class AppUiTest {
         clickChip("tp_", "+5")
         clickChip("sl_", "−3")
         waitTag("exit_prices")
+        waitTag("trail_desc")                   // default: follow the peak 1 % after the target
+        clickChip("trail_", "%2,0")
         compose.onNodeWithTag("use_for_bot").performScrollTo().performClick()
         compose.onNodeWithTag("submit_order").performScrollTo().performClick()
         waitTag("order_done")
@@ -313,6 +315,9 @@ class AppUiTest {
         waitTag("order_row_TAKE_PROFIT")
         waitTag("order_row_STOP_LOSS")
         waitText("+%5,0")                        // bot exits saved for BTC
+        waitText("tepeden −%2")                  // with trailing
+        waitTag("trail_state")
+        waitTag("confirm_desc")                  // bot entry confirmation setting
         // sell everything → TP/SL are cancelled with the position
         compose.onNodeWithTag("side_SELL").performScrollTo().performClick()
         clickChip("sellpct_", "100%")

@@ -173,9 +173,23 @@ object Strategies {
      * pessimistic assumption) and fill at the level, or at the open if the bar gaps through it.
      * After such an exit the strategy must turn flat before it may enter again.
      */
+    /** Longest wait (bars) for an entry confirmation before the signal is given up. */
+    const val MAX_CONFIRM_BARS = 48
+
+    /**
+     * Backtest of [pos] over [from, to) with 0.1 % fee per side.
+     *  - [takeProfitPct] / [stopLossPct]: net exits (0 = off), checked intrabar, stop first.
+     *  - [trailPct] > 0: reaching the take-profit does not sell; from then on the highest price
+     *    is tracked and the position is sold once the price falls [trailPct] % below that peak.
+     *  - [confirmPct] > 0: a BUY signal does not buy at once; the lowest price since the signal is
+     *    tracked and the buy happens at the close of the first later bar that is [confirmPct] %
+     *    above that low (the turn up). The wait ends after [MAX_CONFIRM_BARS] bars or when the
+     *    strategy leaves the market.
+     */
     fun evaluate(
         id: StrategyId, candles: List<Candle>, pos: IntArray, from: Int, to: Int,
         takeProfitPct: Double = 0.0, stopLossPct: Double = 0.0, curvePoints: Int = 120,
+        trailPct: Double = 0.0, confirmPct: Double = 0.0,
     ): StrategyMetrics {
         var equity = 1.0
         var peak = 1.0
@@ -189,6 +203,11 @@ object Strategies {
         var grossWin = 0.0
         var grossLoss = 0.0
         var barsIn = 0
+        var trailing = false
+        var trailPeak = 0.0
+        var pending = false
+        var pendLow = 0.0
+        var pendStart = 0
         val rets = DoubleArray(to - from)
         val curve = ArrayList<Double>()
         val every = max(1, (to - from) / curvePoints)
@@ -199,6 +218,7 @@ object Strategies {
             val r = equity / entryEquity - 1
             if (r > 0) { wins++; grossWin += r } else grossLoss -= r
             held = 0
+            trailing = false
         }
         for (i in from until to) {
             val before = equity
@@ -208,13 +228,31 @@ object Strategies {
                 barsIn++
                 val prev = candles[i - 1].close
                 var exitPx: Double? = null
-                if (stopLossPct > 0) {
-                    val sl = entryPx * (1 - stopLossPct / 100) / k
-                    if (c.low <= sl) exitPx = minOf(c.open, sl)
-                }
-                if (exitPx == null && takeProfitPct > 0) {
-                    val tp = entryPx * (1 + takeProfitPct / 100) / k
-                    if (c.high >= tp) exitPx = maxOf(c.open, tp)
+                if (trailing) {
+                    val stop = trailPeak * (1 - trailPct / 100)
+                    when {
+                        c.open <= stop -> exitPx = c.open
+                        c.low <= stop -> exitPx = stop
+                        else -> trailPeak = max(trailPeak, c.high)
+                    }
+                } else {
+                    if (stopLossPct > 0) {
+                        val sl = entryPx * (1 - stopLossPct / 100) / k
+                        if (c.low <= sl) exitPx = minOf(c.open, sl)
+                    }
+                    if (exitPx == null && takeProfitPct > 0) {
+                        val tp = entryPx * (1 + takeProfitPct / 100) / k
+                        if (c.high >= tp) {
+                            if (trailPct > 0) {
+                                // Target reached: keep riding the move, sell when it turns down.
+                                trailing = true
+                                trailPeak = c.high
+                                if (c.close <= trailPeak * (1 - trailPct / 100)) exitPx = c.close
+                            } else {
+                                exitPx = maxOf(c.open, tp)
+                            }
+                        }
+                    }
                 }
                 if (exitPx != null) {
                     equity *= exitPx / prev
@@ -227,11 +265,23 @@ object Strategies {
             }
             if (!forcedExit) {
                 if (!armed && pos[i] == 0) armed = true
-                val want = when {
+                var want = when {
                     i == to - 1 -> 0
                     id == StrategyId.BUY_HOLD -> 1
                     !armed -> 0
                     else -> pos[i]
+                }
+                if (want == 1 && held == 0 && confirmPct > 0 && id != StrategyId.BUY_HOLD) {
+                    if (!pending) {
+                        pending = true; pendLow = c.close; pendStart = i; want = 0
+                    } else if (i - pendStart > MAX_CONFIRM_BARS) {
+                        pending = false; armed = false; want = 0
+                    } else {
+                        pendLow = minOf(pendLow, c.low)
+                        if (c.close >= pendLow * (1 + confirmPct / 100)) pending = false else want = 0
+                    }
+                } else if (want == 0) {
+                    pending = false
                 }
                 if (want != held) {
                     if (want == 1) {
@@ -239,6 +289,7 @@ object Strategies {
                         equity *= (1 - FEE)
                         entryPx = c.close
                         held = 1
+                        trailing = false
                     } else {
                         closeTrade()
                     }
@@ -287,6 +338,12 @@ data class ExitSuggestion(
     val test: StrategyMetrics,
     /** The same strategy without TP/SL on the test period, for comparison. */
     val testWithoutExits: StrategyMetrics,
+    /** V1.3: trailing distance (%) once the take-profit is reached (0 = sell at the target). */
+    val trailPct: Double = 0.0,
+    /** V1.3: entry confirmation used in all of these backtests (0 = buy on the signal). */
+    val confirmPct: Double = 0.0,
+    /** V1.3: the plain strategy on the test period — buy on the signal, no TP/SL/trailing. */
+    val testImmediate: StrategyMetrics? = null,
 )
 
 @Serializable

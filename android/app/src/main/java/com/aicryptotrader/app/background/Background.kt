@@ -114,7 +114,9 @@ class AndroidSignalNotifier(private val context: Context) : SignalNotifier {
                     if (r.trade.side == "BUY") R.string.notif_auto_bought else R.string.notif_auto_sold,
                     Fmt.number(r.trade.quantity * r.trade.price + if (r.trade.side == "BUY") r.trade.fee else -r.trade.fee),
                 )
-            else -> Unit
+            else -> if (event.awaitingConfirmPct > 0) {
+                text += " " + context.getString(R.string.notif_auto_waiting, Fmt.number(event.awaitingConfirmPct, 1))
+            }
         }
         val open = PendingIntent.getActivity(
             context, 0,
@@ -152,12 +154,13 @@ class AndroidSignalNotifier(private val context: Context) : SignalNotifier {
                     "LIMIT_BUY" -> R.string.order_limit_buy
                     "LIMIT_SELL" -> R.string.order_limit_sell
                     "STOP_LOSS" -> R.string.order_stop_loss
-                    else -> R.string.order_take_profit
+                    "CONFIRM_BUY" -> R.string.order_confirm_buy
+                    else -> if (o.trailPct > 0) R.string.order_trailing_tp else R.string.order_take_profit
                 },
             )
             val title = context.getString(R.string.notif_order_title, typeLabel, o.symbol)
             val text = f.trade?.let { t ->
-                context.getString(R.string.notif_order_filled, Fmt.number(t.quantity, 6), Fmt.usd(t.price), Fmt.usd(o.triggerPrice)) +
+                context.getString(R.string.notif_order_filled, Fmt.number(t.quantity, 6), Fmt.usd(t.price), Fmt.usd(if (o.type == "TAKE_PROFIT" && o.peak > 0) o.peak else o.triggerPrice)) +
                     if (t.side == "SELL") " " + context.getString(R.string.notif_order_pnl, (if (t.realizedPnl >= 0) "+" else "") + Fmt.number(t.realizedPnl)) else ""
             } ?: context.getString(R.string.notif_order_failed)
             val n = NotificationCompat.Builder(context, if (silent) CHANNEL_SILENT else CHANNEL)

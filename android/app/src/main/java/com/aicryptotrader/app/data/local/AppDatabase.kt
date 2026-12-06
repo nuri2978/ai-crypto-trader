@@ -237,6 +237,13 @@ data class PendingOrderEntity(
      * more is bought. 0 = fixed trigger price.
      */
     val percent: Double = 0.0,
+    /**
+     * V1.3. TAKE_PROFIT with [trailPct] > 0: highest price since the target was reached
+     * (0 = target not reached yet). CONFIRM_BUY keeps its lowest price in [triggerPrice].
+     */
+    @ColumnInfo(defaultValue = "0") val peak: Double = 0.0,
+    /** V1.3. TAKE_PROFIT: sell once the price falls this % below [peak]; 0 = sell at the target. */
+    @ColumnInfo(defaultValue = "0") val trailPct: Double = 0.0,
 )
 
 @Entity(tableName = "equity_snapshots", primaryKeys = ["time"])
@@ -261,6 +268,9 @@ interface OrderDao {
 
     @Query("DELETE FROM pending_orders")
     suspend fun clear()
+
+    @Query("SELECT * FROM pending_orders WHERE symbol = :symbol AND type = :type AND createdAt >= :since ORDER BY createdAt")
+    suspend fun createdSince(symbol: String, type: String, since: Long): List<PendingOrderEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun addSnapshot(s: EquitySnapshotEntity)
@@ -345,7 +355,7 @@ interface PortfolioDao {
         WalletEntity::class, PositionEntity::class, TradeEntity::class,
         PendingOrderEntity::class, EquitySnapshotEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -362,7 +372,7 @@ abstract class AppDatabase : RoomDatabase() {
                 Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
             } else {
                 Room.databaseBuilder(context, AppDatabase::class.java, DB_NAME)
-                    .addMigrations(MIGRATION_4_5)
+                    .addMigrations(MIGRATION_4_5, MIGRATION_5_6)
                     // Only caches existed before V1.1 (v1–v3): those versions are simply rebuilt.
                     .fallbackToDestructiveMigration()
                     .build()
@@ -385,6 +395,14 @@ abstract class AppDatabase : RoomDatabase() {
                         "`tradeId` INTEGER NOT NULL, `note` TEXT NOT NULL, `percent` REAL NOT NULL)",
                 )
                 db.execSQL("CREATE TABLE IF NOT EXISTS `equity_snapshots` (`time` INTEGER NOT NULL, `value` REAL NOT NULL, PRIMARY KEY(`time`))")
+            }
+        }
+
+        /** V1.2 → V1.3: trailing take-profit state. */
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `pending_orders` ADD COLUMN `peak` REAL NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `pending_orders` ADD COLUMN `trailPct` REAL NOT NULL DEFAULT 0")
             }
         }
     }

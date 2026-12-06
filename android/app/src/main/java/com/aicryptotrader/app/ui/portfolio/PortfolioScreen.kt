@@ -54,6 +54,8 @@ import com.aicryptotrader.app.data.local.PositionEntity
 import com.aicryptotrader.app.ui.components.CandlestickChart
 import com.aicryptotrader.app.ui.components.ChangeBadge
 import com.aicryptotrader.app.ui.components.ChartViewport
+import com.aicryptotrader.app.data.settings.ExitPref
+import com.aicryptotrader.app.data.settings.AppSettings
 import com.aicryptotrader.app.ui.components.ChipRow
 import com.aicryptotrader.app.ui.components.LabelValue
 import com.aicryptotrader.app.ui.components.LineSeries
@@ -74,9 +76,14 @@ private fun orderTypeLabel(type: String) = stringResource(
         OrderType.LIMIT_BUY.name -> R.string.order_limit_buy
         OrderType.LIMIT_SELL.name -> R.string.order_limit_sell
         OrderType.STOP_LOSS.name -> R.string.order_stop_loss
+        OrderType.CONFIRM_BUY.name -> R.string.order_confirm_buy
         else -> R.string.order_take_profit
     },
 )
+
+/** "Kapalı" for 0, otherwise "%1" style chip labels. */
+@Composable
+private fun pctChip(v: Double) = if (v <= 0) stringResource(R.string.off_short) else "%" + Fmt.number(v, 1)
 
 @Composable
 fun PortfolioScreen(viewModel: PortfolioViewModel, contentPadding: PaddingValues) {
@@ -164,8 +171,13 @@ fun PortfolioScreen(viewModel: PortfolioViewModel, contentPadding: PaddingValues
                 val lines = buildList {
                     position?.let { add(it.avgPrice to colors.neutral) }
                     openOrders.filter { it.symbol == ui.selected }.forEach { o ->
+                        val linePx = when {
+                            o.type == OrderType.CONFIRM_BUY.name -> o.triggerPrice * (1 + o.percent / 100)
+                            o.type == OrderType.TAKE_PROFIT.name && o.peak > 0 -> OrderRepository.trailStop(o.peak, o.trailPct)
+                            else -> o.triggerPrice
+                        }
                         add(
-                            o.triggerPrice to when (o.type) {
+                            linePx to when (o.type) {
                                 OrderType.TAKE_PROFIT.name -> colors.up
                                 OrderType.STOP_LOSS.name -> colors.down
                                 else -> colors.warning
@@ -213,6 +225,15 @@ fun PortfolioScreen(viewModel: PortfolioViewModel, contentPadding: PaddingValues
                 Switch(checked = auto, onCheckedChange = { viewModel.setAutoTrade(it, pct) }, modifier = Modifier.testTag("auto_trade_switch"))
             }
             if (auto) ChipRow(listOf("10%", "25%", "50%", "100%"), "$pct%", { viewModel.setAutoTrade(true, it.removeSuffix("%").toInt()) }, tagPrefix = "autopct_")
+            val confirm = settings?.entryConfirmPct ?: AppSettings.DEFAULT_CONFIRM_PCT
+            Text(stringResource(R.string.confirm_title), style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 6.dp))
+            val confirmLabels = AppSettings.CONFIRM_OPTIONS.associateBy { pctChip(it) }
+            ChipRow(confirmLabels.keys.toList(), pctChip(confirm), { l -> confirmLabels[l]?.let(viewModel::setEntryConfirm) }, tagPrefix = "confirm_")
+            Text(
+                if (confirm > 0) stringResource(R.string.confirm_desc, Fmt.number(confirm, 1)) else stringResource(R.string.confirm_off_desc),
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("confirm_desc"),
+            )
             Spacer(Modifier.height(4.dp))
             viewModel.symbols.forEach { s ->
                 val e = settings?.exitFor(s)
@@ -221,7 +242,7 @@ fun PortfolioScreen(viewModel: PortfolioViewModel, contentPadding: PaddingValues
                         R.string.bot_exits_line, s,
                         e?.takeProfitPct?.let { "+%" + Fmt.number(it, 1) } ?: "—",
                         e?.stopLossPct?.let { "−%" + Fmt.number(it, 1) } ?: "—",
-                    ),
+                    ) + if (e != null && e.takeProfitPct != null && e.effectiveTrail > 0) " · " + stringResource(R.string.trail_short, Fmt.number(e.effectiveTrail, 1)) else "",
                     style = MaterialTheme.typography.labelSmall.merge(NumberStyle), color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.testTag("bot_exit_${s.substringBefore('/')}"),
                 )
@@ -404,6 +425,16 @@ private fun OrderTicket(viewModel: PortfolioViewModel, ui: PortfolioUi, position
             }
             ChipRow(listOf("+2", "+3", "+5", "+10", "+15"), "", { viewModel.setTakeProfit(it.removePrefix("+")) }, tagPrefix = "tp_")
             ChipRow(listOf("−2", "−3", "−5", "−10"), "", { viewModel.setStopLoss(it.removePrefix("−")) }, tagPrefix = "sl_")
+            if (ui.tpValue != null) {
+                Text(stringResource(R.string.trail_title), style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 4.dp))
+                val trailLabels = ExitPref.TRAIL_OPTIONS.associateBy { pctChip(it) }
+                ChipRow(trailLabels.keys.toList(), pctChip(ui.trailPct), { l -> trailLabels[l]?.let(viewModel::setTrail) }, tagPrefix = "trail_")
+                Text(
+                    if (ui.trailPct > 0) stringResource(R.string.trail_desc, Fmt.number(ui.trailPct, 1)) else stringResource(R.string.trail_off_desc),
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("trail_desc"),
+                )
+            }
             val cost = position?.avgPrice
                 ?: (viewModel.estimate(ui.copy(side = Side.BUY), null)?.avgPrice ?: ui.price)?.let { it / (1 - PortfolioRepository.FEE_RATE) }
             if (cost != null && (ui.tpValue != null || ui.slValue != null)) {
@@ -532,7 +563,18 @@ private fun OrderFeedbackText(ui: PortfolioUi) {
 private fun OrderRow(o: PendingOrderEntity, price: Double?, onCancel: () -> Unit) {
     val colors = TradingTheme.colors
     val open = o.status == OrderRepository.OPEN
-    val pctText = if (o.percent > 0) " (" + (if (o.type == OrderType.STOP_LOSS.name) "−" else "+") + "%" + Fmt.number(o.percent, 1) + ")" else ""
+    val confirm = o.type == OrderType.CONFIRM_BUY.name
+    val pctText = when {
+        confirm -> " (" + stringResource(R.string.confirm_bounce, Fmt.number(o.percent, 1)) + ")"
+        o.percent > 0 -> " (" + (if (o.type == OrderType.STOP_LOSS.name) "−" else "+") + "%" + Fmt.number(o.percent, 1) + ")"
+        else -> ""
+    } + if (o.type == OrderType.TAKE_PROFIT.name && o.trailPct > 0) " · " + stringResource(R.string.trail_short, Fmt.number(o.trailPct, 1)) else ""
+    // What price the order is waiting for right now.
+    val target = when {
+        confirm -> o.triggerPrice * (1 + o.percent / 100)
+        o.type == OrderType.TAKE_PROFIT.name && o.peak > 0 -> OrderRepository.trailStop(o.peak, o.trailPct)
+        else -> o.triggerPrice
+    }
     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp).testTag("order_row_${o.type}"), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(
@@ -549,11 +591,24 @@ private fun OrderRow(o: PendingOrderEntity, price: Double?, onCancel: () -> Unit
                 },
             )
             Text(status + " · " + Fmt.dateTime(if (open) o.createdAt else o.closedAt), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (open && confirm) {
+                Text(
+                    stringResource(R.string.confirm_state, Fmt.price(o.triggerPrice), Fmt.price(target)),
+                    style = MaterialTheme.typography.labelSmall.merge(NumberStyle), color = colors.neutral, modifier = Modifier.testTag("confirm_state"),
+                )
+            }
+            if (open && o.type == OrderType.TAKE_PROFIT.name && o.trailPct > 0) {
+                Text(
+                    if (o.peak > 0) stringResource(R.string.trail_active, Fmt.price(o.peak), Fmt.price(target))
+                    else stringResource(R.string.trail_pending, Fmt.number(o.trailPct, 1)),
+                    style = MaterialTheme.typography.labelSmall.merge(NumberStyle), color = colors.neutral, modifier = Modifier.testTag("trail_state"),
+                )
+            }
         }
         Column(horizontalAlignment = Alignment.End) {
-            Text(Fmt.usd(o.triggerPrice), style = MaterialTheme.typography.bodyMedium.merge(NumberStyle))
+            Text(Fmt.usd(target), style = MaterialTheme.typography.bodyMedium.merge(NumberStyle))
             if (open && price != null) {
-                Text(stringResource(R.string.distance, Fmt.percent((o.triggerPrice / price - 1) * 100)), style = MaterialTheme.typography.labelSmall.merge(NumberStyle))
+                Text(stringResource(R.string.distance, Fmt.percent((target / price - 1) * 100)), style = MaterialTheme.typography.labelSmall.merge(NumberStyle))
             }
         }
         if (open) TextButton(onClick = onCancel, modifier = Modifier.testTag("cancel_${o.type}")) { Text(stringResource(R.string.cancel)) }

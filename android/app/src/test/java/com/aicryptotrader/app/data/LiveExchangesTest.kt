@@ -65,6 +65,18 @@ class LiveExchangesTest {
             r.exit?.let { e ->
                 report.append("      exit for ${r.selected}: TP ${e.takeProfitPct}% SL ${e.stopLossPct}% → test ${"%.1f".format(e.test.returnPct)}% vs ${"%.1f".format(e.testWithoutExits.returnPct)}% without\n")
             }
+            if (choice == null || choice == Exchange.OKX) {
+                // V1.3: entry confirmation + trailing take-profit vs. trading right on the signal
+                for (confirm in listOf(0.0, 0.5, 1.0, 2.0)) {
+                    val rc = Trainer.train(symbol, ex.displayName, "1h", candles, System.currentTimeMillis(), confirmPct = confirm)
+                    val sel = rc.strategies.first { it.id == rc.selected }
+                    val e = rc.exit
+                    report.append(
+                        "      confirm ${confirm}%: ${rc.selected} test ${"%.1f".format(sel.test.returnPct)}% (${sel.test.trades} tr)" +
+                            (e?.let { " | exits TP ${it.takeProfitPct} SL ${it.stopLossPct} trail ${it.trailPct} → ${"%.1f".format(it.test.returnPct)}% vs immediate ${"%.1f".format(it.testImmediate?.returnPct ?: Double.NaN)}%" } ?: "") + "\n",
+                    )
+                }
+            }
             assertTrue(candles.size > 9_000)
         }
         File("build").mkdirs()
