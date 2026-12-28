@@ -1,10 +1,17 @@
 package com.duru.player
 
 import java.net.URI
+import java.net.URLEncoder
 
 /** URL decisions, free of Android types so they can be unit tested on the JVM. */
 object UrlRules {
     const val HOME = "https://m.youtube.com/"
+
+    /** YouTube's own remote-control interface. It is served only to TV user agents. */
+    const val TV_HOME = "https://www.youtube.com/tv"
+    const val TV_USER_AGENT =
+        "Mozilla/5.0 (SMART-TV; Linux; Tizen 6.0) AppleWebKit/537.36 " +
+            "(KHTML, like Gecko) 76.0.3809.146/6.0 TV Safari/537.36"
 
     private val adDomains = listOf(
         "doubleclick.net",
@@ -39,6 +46,18 @@ object UrlRules {
     /** Finds a YouTube link in opened or shared text and returns its mobile page, or null. */
     fun pageFor(text: String?): String? =
         link.findAll(text.orEmpty()).firstNotNullOfOrNull { toMobile(it.value) }
+
+    /** Like [pageFor], but for the TV interface, which can open single videos. */
+    fun tvPageFor(text: String?): String? {
+        val page = pageFor(text) ?: return null
+        val id = Regex("(?:[?&]v=|/shorts/|/live/)([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])")
+            .find(page)?.groupValues?.get(1) ?: return null
+        return "$TV_HOME#/watch?v=$id"
+    }
+
+    /** Search results in the TV interface. */
+    fun tvSearchFor(query: String): String =
+        "$TV_HOME#/search?q=" + URLEncoder.encode(query.trim(), "UTF-8").replace("+", "%20")
 
     private fun toMobile(url: String): String? {
         val uri = runCatching { URI(url) }.getOrNull() ?: return null

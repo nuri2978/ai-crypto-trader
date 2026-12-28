@@ -1,6 +1,6 @@
-# Duru – reklamsız video izleme (Android)
+# Duru – reklamsız video izleme (Android telefon ve Android TV)
 
-YouTube'un mobil sitesini kendi penceresinde açan ve reklamları ayıklayan küçük bir Android uygulaması (Android 8.0+). YouTube veya Google ile bağlantısı yoktur; YouTube Google'ın markasıdır.
+YouTube'un mobil sitesini kendi penceresinde açan ve reklamları ayıklayan küçük bir Android uygulaması (Android 8.0+). Televizyonda YouTube'un kumandaya uygun TV arayüzünü açar. YouTube veya Google ile bağlantısı yoktur; YouTube Google'ın markasıdır.
 
 ## Nasıl çalışır
 
@@ -9,6 +9,19 @@ YouTube'un mobil sitesini kendi penceresinde açan ve reklamları ayıklayan kü
 3. **Yedek:** yine de başlayan reklam sessize alınır ve sonuna sarılır; akıştaki reklam kartları gizlenir.
 
 Tam ekran, geri tuşu, "Paylaş → Duru" ve YouTube bağlantılarını açma desteklenir. Diğer siteler tarayıcıda açılır. Uygulama kendisi veri toplamaz.
+
+## Android TV / Google TV
+
+Aynı APK televizyona da kurulur (ör. "Downloader" uygulaması veya `adb install` ile). Samsung (Tizen), LG (webOS) ve diğer Android olmayan televizyonlarda çalışmaz; bunlara bir Android TV kutusu/çubuğu takılabilir.
+
+| Tuş | İşlev |
+|---|---|
+| Oklar / OK | Gezinme ve seçim |
+| Geri | Önceki ekran; ana ekranda çıkış. Basılı tutmak uygulamayı kapatır |
+| Oynat, duraklat, ileri, geri sar | Video denetimi (10 sn atlar) |
+| Arama kutusunda OK veya kumandadaki arama tuşu | Android klavyesiyle arama (Türkçe harfler dahil) |
+
+TV arayüzüne YouTube yalnızca TV tarayıcılarını aldığı için uygulama televizyonda kendini TV tarayıcısı olarak tanıtır. Bazı kumandalarda arama/mikrofon tuşunu Google Asistan kullanır ve uygulamaya iletmez.
 
 ## Sınırlar
 

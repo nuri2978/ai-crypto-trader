@@ -18,10 +18,33 @@
     return data;
   };
 
+  // The TV interface moves focus between feed items, so ad items are removed from its
+  // data instead of being hidden with CSS, which would leave invisible stops.
+  const isTv = location.pathname === '/tv';
+  const isAdItem = (item) => !!item && typeof item === 'object' &&
+    ('adSlotRenderer' in item || 'tvMastheadRenderer' in item);
+  const removeAdItems = (node) => {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) {
+      for (let i = node.length - 1; i >= 0; i--) if (isAdItem(node[i])) node.splice(i, 1);
+    }
+    for (const key in node) removeAdItems(node[key]);
+  };
+
   const parse = JSON.parse;
-  JSON.parse = function (...args) { return prune(parse.apply(this, args)); };
+  JSON.parse = function (...args) {
+    const data = prune(parse.apply(this, args));
+    if (isTv && /"(adSlotRenderer|tvMastheadRenderer)"/.test(args[0])) removeAdItems(data);
+    return data;
+  };
   const json = Response.prototype.json;
-  Response.prototype.json = function () { return json.call(this).then(prune); };
+  Response.prototype.json = function () { 
+    return json.call(this).then((data) => {
+      prune(data);
+      if (isTv) removeAdItems(data);
+      return data;
+    });
+  };
 
   let initial;
   try {
@@ -66,6 +89,65 @@
       mutedByUs = false;
     }
   };
+
+  // 4. Remote control buttons that WebView does not pass on to the page (see MainActivity).
+  if (isTv) {
+    const video = () => document.querySelector('video');
+    window.__duruKey = (name) => {
+      const v = video();
+      if (name === 'back') {
+        for (const type of ['keydown', 'keyup']) {
+          (document.activeElement || document.body).dispatchEvent(new KeyboardEvent(type, {
+            key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true,
+          }));
+        }
+      } else if (!v) {
+        return;
+      } else if (name === 'toggle') {
+        if (v.paused) v.play(); else v.pause();
+      } else if (name === 'play') {
+        v.play();
+      } else if (name === 'pause') {
+        v.pause();
+      } else if (name === 'forward' || name === 'rewind') {
+        v.currentTime = Math.max(0, v.currentTime + (name === 'forward' ? 10 : -10));
+      }
+    };
+    // "Exit" in the TV interface closes the window.
+    window.close = () => { if (window.DuruApp) DuruApp.exit(); };
+
+    // The page's own keyboard has no Turkish letters, so choosing the search box opens the
+    // Android keyboard instead. The page's keyboard next to it keeps working.
+    const onSearchBox = (event) => {
+      const box = event.target instanceof Element && event.target.closest('ytlr-search-text-box');
+      if (!box || !window.DuruApp) return;
+      if (event.type !== 'click' && event.keyCode !== 13) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (event.type !== 'keyup' && !event.repeat) DuruApp.search();
+    };
+    for (const type of ['keydown', 'keyup', 'click']) window.addEventListener(type, onSearchBox, true);
+
+    // A cold start shows the profile picker, which forgets the opened link: ask for it again
+    // until a profile has been chosen and the page keeps it.
+    const link = location.hash;
+    if (link.startsWith('#/watch') || link.startsWith('#/search')) {
+      let kept = 0;
+      let tries = 0;
+      const timer = setInterval(() => {
+        if (location.hash === link) kept += 1;
+        else if (location.hash === '#/') { kept = 0; location.hash = link; }
+        else kept = 3; // The user has moved on.
+        if (kept >= 3 || (tries += 1) > 120) clearInterval(timer);
+      }, 1000);
+    }
+  } else {
+    // Phone: make sure the keyboard opens when a text field is tapped.
+    document.addEventListener('focusin', (event) => {
+      const tapped = !navigator.userActivation || navigator.userActivation.isActive;
+      if (tapped && window.DuruApp && event.target.matches('input, textarea')) DuruApp.keyboard();
+    });
+  }
 
   addStyle();
   document.addEventListener('DOMContentLoaded', addStyle);

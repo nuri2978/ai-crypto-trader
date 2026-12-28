@@ -43,4 +43,22 @@ class UrlRulesTest {
         assertNull(UrlRules.pageFor("https://youtu.be/"))
         assertNull(UrlRules.pageFor(null))
     }
+
+    @Test
+    fun encodesTvSearches() {
+        assertEquals(
+            "https://www.youtube.com/tv#/search?q=%C5%9Fark%C4%B1%20%26%20'%22".replace("'", "%27"),
+            UrlRules.tvSearchFor(" şarkı & '\" "),
+        )
+    }
+
+    @Test
+    fun turnsVideoLinksIntoTvPages() {
+        val watch = "https://www.youtube.com/tv#/watch?v=abcdefghijk"
+        assertEquals(watch, UrlRules.tvPageFor("https://youtu.be/abcdefghijk?t=42"))
+        assertEquals(watch, UrlRules.tvPageFor("https://www.youtube.com/watch?list=x&v=abcdefghijk"))
+        assertEquals(watch, UrlRules.tvPageFor("https://youtube.com/shorts/abcdefghijk"))
+        assertNull(UrlRules.tvPageFor("https://youtube.com/@kanal"))
+        assertNull(UrlRules.tvPageFor("https://example.org/watch?v=abcdefghijk"))
+    }
 }

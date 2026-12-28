@@ -1,19 +1,26 @@
 package com.duru.player
 
 import android.annotation.SuppressLint
+import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
+import android.text.InputType
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -22,6 +29,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -40,7 +48,11 @@ class MainActivity : ComponentActivity() {
     private lateinit var root: FrameLayout
     private lateinit var web: WebView
     private lateinit var errorView: View
+    private lateinit var retryButton: Button
 
+    private val isTv by lazy { packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) }
+
+    private var searchDialog: AlertDialog? = null
     private var fullscreenView: View? = null
     private var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
 
@@ -77,14 +89,18 @@ class MainActivity : ComponentActivity() {
         onBackPressedDispatcher.addCallback(this) {
             when {
                 fullscreenView != null -> exitFullscreen()
+                // The TV interface handles Back itself, including its own exit prompt.
+                isTv && errorView.isVisible -> finish()
+                isTv -> pressInPage("back")
                 web.canGoBack() -> web.goBack()
                 else -> finish()
             }
         }
 
         if (savedInstanceState == null || web.restoreState(savedInstanceState) == null) {
-            web.loadUrl(pageFrom(intent) ?: UrlRules.HOME)
+            web.loadUrl(pageFrom(intent) ?: if (isTv) UrlRules.TV_HOME else UrlRules.HOME)
         }
+        web.requestFocus()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -106,24 +122,123 @@ class MainActivity : ComponentActivity() {
         super.onPause()
     }
 
+    override fun onStop() {
+        web.evaluateJavascript("document.querySelectorAll('video').forEach(v => v.pause())", null)
+        super.onStop()
+    }
+
+    /** Remote control buttons. Arrows and OK reach the page through WebView on their own. */
+    @SuppressLint("RestrictedApi") // Lint false positive: this is a public Activity method.
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (!isTv) return super.dispatchKeyEvent(event)
+        val name = when (event.keyCode) {
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> "toggle"
+            KeyEvent.KEYCODE_MEDIA_PLAY -> "play"
+            KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_MEDIA_STOP -> "pause"
+            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> "forward"
+            KeyEvent.KEYCODE_MEDIA_REWIND -> "rewind"
+            KeyEvent.KEYCODE_SEARCH -> "search"
+            else -> return super.dispatchKeyEvent(event)
+        }
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            if (name == "search") showSearch() else pressInPage(name)
+        }
+        return true
+    }
+
+    /** Holding Back always leaves the app, even if the page has stopped responding. */
+    override fun onKeyLongPress(keyCode: Int, event: KeyEvent): Boolean {
+        if (isTv && keyCode == KeyEvent.KEYCODE_BACK) {
+            finish()
+            return true
+        }
+        return super.onKeyLongPress(keyCode, event)
+    }
+
+    /** Called by adfilter.js. Any frame can reach these, so they only do harmless things. */
+    private inner class PageBridge {
+        @JavascriptInterface
+        fun exit() = runOnUiThread { if (isTv) finish() }
+
+        @JavascriptInterface
+        fun search() = runOnUiThread { if (isTv) showSearch() }
+
+        @JavascriptInterface
+        fun keyboard() = runOnUiThread { showKeyboard(web) }
+    }
+
+    private fun showKeyboard(view: View) {
+        view.requestFocus()
+        getSystemService(InputMethodManager::class.java).showSoftInput(view, 0)
+    }
+
+    /** TV search field that uses the Android keyboard (Turkish letters, voice typing). */
+    private fun showSearch() {
+        if (searchDialog?.isShowing == true || isFinishing) return
+        val field = EditText(this).apply {
+            setHint(R.string.search_hint)
+            inputType = InputType.TYPE_CLASS_TEXT
+            imeOptions = EditorInfo.IME_ACTION_SEARCH
+        }
+        val submit = {
+            val query = field.text.toString()
+            if (query.isNotBlank()) web.loadUrl(UrlRules.tvSearchFor(query))
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(R.string.search)
+            .setView(field)
+            .setPositiveButton(R.string.search) { _, _ -> submit() }
+            .setOnDismissListener { web.requestFocus() }
+            .create()
+        field.setOnEditorActionListener { _, _, event ->
+            // A hardware Enter arrives as key down and key up; act once.
+            if (event == null || event.action == KeyEvent.ACTION_DOWN) {
+                submit()
+                dialog.dismiss()
+            }
+            true
+        }
+        field.setOnClickListener { showKeyboard(field) }
+        dialog.window?.setSoftInputMode(
+            WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE or
+                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+        )
+        searchDialog = dialog
+        dialog.show()
+        // Some TV keyboards ignore the window flag, so ask again once the field is on screen.
+        field.requestFocus()
+        field.postDelayed({ if (dialog.isShowing) showKeyboard(field) }, 200)
+    }
+
+    private fun pressInPage(name: String) =
+        web.evaluateJavascript("window.__duruKey && __duruKey('$name')", null)
+
+    private fun showError(show: Boolean) {
+        if (errorView.isVisible == show) return
+        errorView.isVisible = show
+        if (show) retryButton.requestFocus() else web.requestFocus()
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         web.saveState(outState)
     }
 
     override fun onDestroy() {
+        searchDialog?.dismiss()
         root.removeView(web)
         web.destroy()
         super.onDestroy()
     }
 
-    private fun pageFrom(intent: Intent): String? = UrlRules.pageFor(
-        when (intent.action) {
+    private fun pageFrom(intent: Intent): String? {
+        val text = when (intent.action) {
             Intent.ACTION_VIEW -> intent.dataString
             Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)
             else -> null
         }
-    )
+        return if (isTv) UrlRules.tvPageFor(text) else UrlRules.pageFor(text)
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun createWebView() = WebView(this).apply {
@@ -132,7 +247,14 @@ class MainActivity : ComponentActivity() {
         settings.domStorageEnabled = true
         settings.allowFileAccess = false
         settings.allowContentAccess = false
+        if (isTv) {
+            settings.userAgentString = UrlRules.TV_USER_AGENT
+            settings.useWideViewPort = true
+            settings.loadWithOverviewMode = true
+            settings.mediaPlaybackRequiresUserGesture = false
+        }
 
+        addJavascriptInterface(PageBridge(), "DuruApp")
         val atDocumentStart = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
         if (atDocumentStart) {
             WebViewCompat.addDocumentStartJavaScript(
@@ -158,10 +280,11 @@ class MainActivity : ComponentActivity() {
                 gravity = Gravity.CENTER
                 setPadding(gap, gap, gap, gap)
             })
-            addView(Button(context).apply {
+            retryButton = Button(context).apply {
                 setText(R.string.retry)
                 setOnClickListener { web.reload() }
-            }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+            }
+            addView(retryButton, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
         }
     }
 
@@ -207,12 +330,12 @@ class MainActivity : ComponentActivity() {
         ) {
             if (request.isForMainFrame) {
                 failed = true
-                errorView.isVisible = true
+                showError(true)
             }
         }
 
         override fun onPageFinished(view: WebView, url: String) {
-            errorView.isVisible = failed
+            showError(failed)
         }
 
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {

@@ -7,7 +7,7 @@ const vm = require('node:vm');
 
 const source = fs.readFileSync(path.join(__dirname, '../../main/assets/adfilter.js'), 'utf8');
 
-function page() {
+function page(pathname = '/watch') {
   const state = { ad: false, tick: null };
   const video = { muted: false, currentTime: 0, duration: 15 };
   const player = {
@@ -20,6 +20,8 @@ function page() {
   }
   const context = vm.createContext({
     Response,
+    location: { pathname, hash: '' },
+    addEventListener() {},
     setInterval: (fn) => { state.tick = fn; },
     document: {
       head: { appendChild() {} },
@@ -77,4 +79,17 @@ test('a video the user muted stays muted after an ad', () => {
   state.ad = false;
   state.tick();
   assert.strictEqual(video.muted, true);
+});
+
+test('TV feeds lose ad items; the phone site is left to CSS', async () => {
+  const feed = { rows: [{ adSlotRenderer: {} }, { video: 1 }, { items: [{ tvMastheadRenderer: {} }, { video: 2 }] }] };
+  const clean = { rows: [{ video: 1 }, { items: [{ video: 2 }] }] };
+  const tv = page('/tv');
+  tv.context.text = JSON.stringify(feed);
+  assert.deepStrictEqual(plain(vm.runInContext('JSON.parse(text)', tv.context)), clean);
+  assert.deepStrictEqual(plain(await new tv.Response(plain(feed)).json()), clean);
+  const phone = page();
+  phone.context.text = JSON.stringify(feed);
+  assert.deepStrictEqual(plain(vm.runInContext('JSON.parse(text)', phone.context)), feed);
+  assert.strictEqual(phone.context.__duruKey, undefined);
 });
