@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A water drop above two ripples: "duru" means clear, like still water. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#5FD3BC"
+        android:pathData="M54,26 C54,26 41,42 41,51 A13,13 0 0,0 67,51 C67,42 54,26 54,26 Z" />
+    <path
+        android:pathData="M40,70 Q54,76 68,70"
+        android:strokeWidth="4"
+        android:strokeColor="#F2C57C"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M34,77 Q54,86 74,77"
+        android:strokeWidth="4"
+        android:strokeColor="#F2C57C"
+        android:strokeLineCap="round" />
+</vector>

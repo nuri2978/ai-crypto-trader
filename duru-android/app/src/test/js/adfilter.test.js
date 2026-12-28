@@ -1,0 +1,80 @@
+// Run with: node --test app/src/test/js/adfilter.test.js
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const source = fs.readFileSync(path.join(__dirname, '../../main/assets/adfilter.js'), 'utf8');
+
+function page() {
+  const state = { ad: false, tick: null };
+  const video = { muted: false, currentTime: 0, duration: 15 };
+  const player = {
+    classList: { contains: () => state.ad },
+    querySelector: (selector) => (selector === 'video' ? video : null),
+  };
+  class Response {
+    constructor(body) { this.body = body; }
+    async json() { return this.body; }
+  }
+  const context = vm.createContext({
+    Response,
+    setInterval: (fn) => { state.tick = fn; },
+    document: {
+      head: { appendChild() {} },
+      getElementById: () => null,
+      createElement: () => ({}),
+      addEventListener() {},
+      querySelector: () => player,
+    },
+  });
+  vm.runInContext('var window = globalThis;', context);
+  vm.runInContext(source, context);
+  return { context, state, video, Response };
+}
+const plain = (value) => JSON.parse(JSON.stringify(value));
+const RESPONSE = { adPlacements: [1], playerAds: [1], adSlots: [1], videoDetails: { title: 'x' } };
+const CLEAN = { videoDetails: { title: 'x' } };
+
+test('ad schedule is removed from every way player data arrives', async () => {
+  const { context, Response } = page();
+  context.text = JSON.stringify(RESPONSE);
+  assert.deepStrictEqual(plain(vm.runInContext('JSON.parse(text)', context)), CLEAN);
+  context.text = JSON.stringify([{ playerResponse: RESPONSE }]);
+  assert.deepStrictEqual(plain(vm.runInContext('JSON.parse(text)', context)), [{ playerResponse: CLEAN }]);
+  assert.deepStrictEqual(plain(await new Response(plain(RESPONSE)).json()), CLEAN);
+  context.data = plain(RESPONSE);
+  vm.runInContext('var ytInitialPlayerResponse = data;', context);
+  assert.deepStrictEqual(plain(vm.runInContext('ytInitialPlayerResponse', context)), CLEAN);
+});
+
+test('JSON.parse keeps primitives, null and the reviver', () => {
+  const { context } = page();
+  assert.strictEqual(vm.runInContext('JSON.parse("null")', context), null);
+  assert.strictEqual(vm.runInContext('JSON.parse("5")', context), 5);
+  assert.strictEqual(vm.runInContext('JSON.parse("[1,null]", (k, v) => v === 1 ? 2 : v)[0]', context), 2);
+});
+
+test('an ad that still starts is skipped and sound is restored', () => {
+  const { state, video } = page();
+  state.tick();
+  assert.strictEqual(video.currentTime, 0);
+  state.ad = true;
+  state.tick();
+  assert.strictEqual(video.muted, true);
+  assert.strictEqual(video.currentTime, 15);
+  state.ad = false;
+  state.tick();
+  assert.strictEqual(video.muted, false);
+});
+
+test('a video the user muted stays muted after an ad', () => {
+  const { state, video } = page();
+  video.muted = true;
+  state.ad = true;
+  state.tick();
+  state.ad = false;
+  state.tick();
+  assert.strictEqual(video.muted, true);
+});

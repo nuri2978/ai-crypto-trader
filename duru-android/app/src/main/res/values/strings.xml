@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Duru</string>
+    <string name="load_error">Sayfa açılamadı. İnternet bağlantınızı kontrol edin.</string>
+    <string name="retry">Tekrar dene</string>
+</resources>
