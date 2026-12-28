@@ -3,4 +3,5 @@
     <color name="on_background">#E3F1F0</color>
     <color name="accent">#5FD3BC</color>
     <color name="ic_bg">#12343B</color>
+    <color name="tab_inactive">#8FA6A8</color>
 </resources>

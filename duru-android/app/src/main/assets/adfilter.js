@@ -59,7 +59,7 @@
   const CSS = `
     ad-slot-renderer, ytm-promoted-video-renderer, ytm-promoted-sparkles-web-renderer,
     ytm-promoted-sparkles-text-search-renderer, ytm-companion-ad-renderer, ytm-companion-slot,
-    ytm-display-ad-renderer, ytm-in-feed-ad-layout-renderer, #masthead-ad,
+    ytm-display-ad-renderer, ytm-in-feed-ad-layout-renderer, #masthead-ad, ytmusic-mealbar-promo-renderer,
     .ytp-ad-overlay-container, .ytp-ad-message-container
     { display: none !important; }`;
   const addStyle = () => {
@@ -148,6 +148,15 @@
       if (tapped && window.DuruApp && event.target.matches('input, textarea')) DuruApp.keyboard();
     });
   }
+
+  // 5. Video and Music are separate pages in one app: when one makes sound, the app pauses
+  // the other. Muted previews in the video feed do not count.
+  const onSound = (event) => {
+    const media = event.target;
+    if (window.DuruApp && DuruApp.playing && !media.paused && !media.muted) DuruApp.playing();
+  };
+  document.addEventListener('play', onSound, true);
+  document.addEventListener('volumechange', onSound, true);
 
   addStyle();
   document.addEventListener('DOMContentLoaded', addStyle);

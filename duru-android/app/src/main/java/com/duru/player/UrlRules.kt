@@ -6,6 +6,7 @@ import java.net.URLEncoder
 /** URL decisions, free of Android types so they can be unit tested on the JVM. */
 object UrlRules {
     const val HOME = "https://m.youtube.com/"
+    const val MUSIC_HOME = "https://music.youtube.com/"
 
     /** YouTube's own remote-control interface. It is served only to TV user agents. */
     const val TV_HOME = "https://www.youtube.com/tv"
@@ -47,6 +48,8 @@ object UrlRules {
     fun pageFor(text: String?): String? =
         link.findAll(text.orEmpty()).firstNotNullOfOrNull { toMobile(it.value) }
 
+    fun isMusic(url: String): Boolean = url.startsWith(MUSIC_HOME)
+
     /** Like [pageFor], but for the TV interface, which can open single videos. */
     fun tvPageFor(text: String?): String? {
         val page = pageFor(text) ?: return null
@@ -69,8 +72,9 @@ object UrlRules {
                 if (!videoId.matches(id)) return null
                 "${HOME}watch?v=$id" + if (query.isNullOrEmpty()) "" else "&$query"
             }
-            host == "youtube.com" || host == "www.youtube.com" || host == "m.youtube.com" ->
-                HOME + uri.rawPath.orEmpty().trimStart('/') +
+            host == "youtube.com" || host == "www.youtube.com" || host == "m.youtube.com" ||
+                host == "music.youtube.com" ->
+                (if (host == "music.youtube.com") MUSIC_HOME else HOME) + uri.rawPath.orEmpty().trimStart('/') +
                     if (query.isNullOrEmpty()) "" else "?$query"
             else -> null
         }

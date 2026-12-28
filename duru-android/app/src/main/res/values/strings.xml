@@ -4,4 +4,6 @@
     <string name="retry">Tekrar dene</string>
     <string name="search">Ara</string>
     <string name="search_hint">Ne izlemek istersiniz?</string>
+    <string name="tab_video">Video</string>
+    <string name="tab_music">Müzik</string>
 </resources>

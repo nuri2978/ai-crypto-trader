@@ -8,7 +8,7 @@ const vm = require('node:vm');
 const source = fs.readFileSync(path.join(__dirname, '../../main/assets/adfilter.js'), 'utf8');
 
 function page(pathname = '/watch') {
-  const state = { ad: false, tick: null };
+  const state = { ad: false, tick: null, on: {} };
   const video = { muted: false, currentTime: 0, duration: 15 };
   const player = {
     classList: { contains: () => state.ad },
@@ -27,7 +27,7 @@ function page(pathname = '/watch') {
       head: { appendChild() {} },
       getElementById: () => null,
       createElement: () => ({}),
-      addEventListener() {},
+      addEventListener: (type, fn) => { state.on[type] = fn; },
       querySelector: () => player,
     },
   });
@@ -92,4 +92,16 @@ test('TV feeds lose ad items; the phone site is left to CSS', async () => {
   phone.context.text = JSON.stringify(feed);
   assert.deepStrictEqual(plain(vm.runInContext('JSON.parse(text)', phone.context)), feed);
   assert.strictEqual(phone.context.__duruKey, undefined);
+});
+
+test('sound in one page is reported so the app can pause the other', () => {
+  const { context, state } = page();
+  let calls = 0;
+  context.DuruApp = { playing: () => { calls += 1; } };
+  state.on.play({ target: { paused: false, muted: true } });
+  assert.strictEqual(calls, 0);
+  state.on.play({ target: { paused: false, muted: false } });
+  assert.strictEqual(calls, 1);
+  state.on.volumechange({ target: { paused: true, muted: false } });
+  assert.strictEqual(calls, 1);
 });

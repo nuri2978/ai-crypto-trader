@@ -10,6 +10,12 @@ YouTube'un mobil sitesini kendi penceresinde açan ve reklamları ayıklayan kü
 
 Tam ekran, geri tuşu, "Paylaş → Duru" ve YouTube bağlantılarını açma desteklenir. Diğer siteler tarayıcıda açılır. Uygulama kendisi veri toplamaz.
 
+## Video ve Müzik
+
+Telefonda alttaki **Video** ve **Müzik** sekmeleri YouTube ile YouTube Music'i aynı uygulamada açar; reklam filtresi ikisinde de çalışır. Sekme değiştirince müzik sürer, videoyu başlatınca müzik durur (ve tersi). `music.youtube.com` bağlantıları Müzik sekmesinde açılır.
+
+Televizyonda sekme yoktur: YouTube Music sitesi TV tarayıcılarını kabul etmez. Orada TV arayüzünün sol menüsündeki **Müzik** bölümü kullanılır.
+
 ## Android TV / Google TV
 
 Aynı APK televizyona da kurulur (ör. "Downloader" uygulaması veya `adb install` ile). Samsung (Tizen), LG (webOS) ve diğer Android olmayan televizyonlarda çalışmaz; bunlara bir Android TV kutusu/çubuğu takılabilir.
@@ -28,7 +34,7 @@ TV arayüzüne YouTube yalnızca TV tarayıcılarını aldığı için uygulama 
 - Reklam engelleme YouTube Hizmet Şartları'na aykırıdır; kişisel kullanım içindir. Play Store bu tür uygulamaları kabul etmez.
 - YouTube sitesini değiştirdiğinde filtre bozulabilir; güncellenecek yer `adfilter.js` dosyasıdır.
 - Google, uygulama içi tarayıcılarda oturum açmayı reddedebilir. İzlemek için oturum gerekmez.
-- Videoya gömülü sponsor bölümleri atlanmaz; arka planda oynatma yoktur.
+- Videoya gömülü sponsor bölümleri atlanmaz. Arka planda oynatma yoktur: uygulamadan çıkınca veya ekran kapanınca video ve müzik durur.
 
 ## Derleme
 

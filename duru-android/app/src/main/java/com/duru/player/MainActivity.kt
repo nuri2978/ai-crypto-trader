@@ -8,6 +8,7 @@ import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
 import android.text.InputType
@@ -46,7 +47,18 @@ import java.io.ByteArrayInputStream
 
 class MainActivity : ComponentActivity() {
     private lateinit var root: FrameLayout
+    private lateinit var pages: FrameLayout
+    private lateinit var tabs: LinearLayout
+
+    /** YouTube, or its TV interface on televisions. */
+    private lateinit var video: WebView
+
+    /** YouTube Music, created the first time its tab is opened. Phones only. */
+    private var music: WebView? = null
+
+    /** The page on screen: [video] or [music]. */
     private lateinit var web: WebView
+    private val failedPages = mutableSetOf<WebView>()
     private lateinit var errorView: View
     private lateinit var retryButton: Button
 
@@ -65,10 +77,18 @@ class MainActivity : ComponentActivity() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
 
         root = FrameLayout(this).apply { setBackgroundColor(getColor(R.color.background)) }
-        web = createWebView()
+        pages = FrameLayout(this)
+        video = createWebView()
+        web = video
         errorView = createErrorView()
-        root.addView(web, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-        root.addView(errorView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        pages.addView(video, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        pages.addView(errorView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        tabs = createTabs()
+        root.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(pages, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+            addView(tabs, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        }, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         setContentView(root)
 
         // Keep the page clear of the system bars and keyboard, except in fullscreen video.
@@ -78,6 +98,8 @@ class MainActivity : ComponentActivity() {
                     WindowInsetsCompat.Type.displayCutout() or
                     WindowInsetsCompat.Type.ime()
             )
+            // While typing, the space above the keyboard belongs to the page.
+            tabs.isVisible = !isTv && !insets.isVisible(WindowInsetsCompat.Type.ime())
             if (fullscreenView == null) {
                 view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
             } else {
@@ -93,38 +115,116 @@ class MainActivity : ComponentActivity() {
                 isTv && errorView.isVisible -> finish()
                 isTv -> pressInPage("back")
                 web.canGoBack() -> web.goBack()
+                web != video -> show(video)
                 else -> finish()
             }
         }
 
-        if (savedInstanceState == null || web.restoreState(savedInstanceState) == null) {
-            web.loadUrl(pageFrom(intent) ?: if (isTv) UrlRules.TV_HOME else UrlRules.HOME)
+        val videoState = savedInstanceState?.getBundle(STATE_VIDEO)
+        val musicState = savedInstanceState?.getBundle(STATE_MUSIC)
+        val link = if (savedInstanceState == null) pageFrom(intent) else null
+        if (videoState == null || video.restoreState(videoState) == null) {
+            video.loadUrl(
+                link?.takeUnless(UrlRules::isMusic)
+                    ?: if (isTv) UrlRules.TV_HOME else UrlRules.HOME
+            )
         }
-        web.requestFocus()
+        if (musicState != null) openMusic(null, musicState)
+        when {
+            link != null && UrlRules.isMusic(link) -> show(openMusic(link))
+            savedInstanceState?.getBoolean(STATE_ON_MUSIC) == true -> show(openMusic(null))
+            else -> show(video)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         pageFrom(intent)?.let {
             exitFullscreen()
-            web.loadUrl(it)
+            if (UrlRules.isMusic(it)) {
+                show(openMusic(it))
+            } else {
+                show(video)
+                video.loadUrl(it)
+            }
         }
     }
 
     override fun onResume() {
         super.onResume()
-        web.onResume()
+        allPages().forEach(WebView::onResume)
     }
 
     override fun onPause() {
-        web.onPause()
+        allPages().forEach(WebView::onPause)
         CookieManager.getInstance().flush()
         super.onPause()
     }
 
     override fun onStop() {
-        web.evaluateJavascript("document.querySelectorAll('video').forEach(v => v.pause())", null)
+        allPages().forEach(::pauseMedia)
         super.onStop()
+    }
+
+    private fun allPages() = listOfNotNull(video, music)
+
+    private fun pauseMedia(page: WebView) = page.evaluateJavascript(
+        "document.querySelectorAll('video, audio').forEach(v => v.pause())", null
+    )
+
+    /** Opens [link] or [state] in the Music page, creating it (at its home page) if needed. */
+    private fun openMusic(link: String?, state: Bundle? = null): WebView {
+        val existing = music
+        if (existing != null) {
+            link?.let(existing::loadUrl)
+            return existing
+        }
+        return createWebView().also {
+            music = it
+            pages.addView(it, 0, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            if (state == null || it.restoreState(state) == null) {
+                it.loadUrl(link ?: UrlRules.MUSIC_HOME)
+            }
+        }
+    }
+
+    private fun show(page: WebView) {
+        web = page
+        for (each in allPages()) {
+            val active = each == page
+            // Moved aside rather than hidden: a hidden WebView may stop its music.
+            each.translationX = if (active) 0f else OFF_SCREEN
+            each.importantForAccessibility = if (active) {
+                View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+            } else {
+                View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            }
+        }
+        listOf(false, true).forEachIndexed { index, isMusicTab ->
+            val tab = tabs.getChildAt(index) as TextView
+            tab.isSelected = isMusicTab == (page != video)
+            tab.setTextColor(
+                getColor(if (tab.isSelected) R.color.accent else R.color.tab_inactive)
+            )
+        }
+        web.requestFocus()
+        updateError()
+    }
+
+    private fun createTabs() = LinearLayout(this).apply {
+        val gap = (14 * resources.displayMetrics.density).toInt()
+        isVisible = !isTv
+        fun tab(label: Int, open: () -> WebView) = addView(TextView(context).apply {
+            setText(label)
+            textSize = 15f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            isFocusable = true
+            setPadding(gap, gap, gap, gap)
+            setOnClickListener { show(open()) }
+        }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        tab(R.string.tab_video) { video }
+        tab(R.string.tab_music) { openMusic(null) }
     }
 
     /** Remote control buttons. Arrows and OK reach the page through WebView on their own. */
@@ -156,7 +256,7 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Called by adfilter.js. Any frame can reach these, so they only do harmless things. */
-    private inner class PageBridge {
+    private inner class PageBridge(private val page: WebView) {
         @JavascriptInterface
         fun exit() = runOnUiThread { if (isTv) finish() }
 
@@ -164,7 +264,10 @@ class MainActivity : ComponentActivity() {
         fun search() = runOnUiThread { if (isTv) showSearch() }
 
         @JavascriptInterface
-        fun keyboard() = runOnUiThread { showKeyboard(web) }
+        fun keyboard() = runOnUiThread { if (page == web) showKeyboard(page) }
+
+        @JavascriptInterface
+        fun playing() = runOnUiThread { allPages().filter { it != page }.forEach(::pauseMedia) }
     }
 
     private fun showKeyboard(view: View) {
@@ -213,7 +316,8 @@ class MainActivity : ComponentActivity() {
     private fun pressInPage(name: String) =
         web.evaluateJavascript("window.__duruKey && __duruKey('$name')", null)
 
-    private fun showError(show: Boolean) {
+    private fun updateError() {
+        val show = web in failedPages
         if (errorView.isVisible == show) return
         errorView.isVisible = show
         if (show) retryButton.requestFocus() else web.requestFocus()
@@ -221,13 +325,17 @@ class MainActivity : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        web.saveState(outState)
+        outState.putBundle(STATE_VIDEO, Bundle().also { video.saveState(it) })
+        music?.let { page -> outState.putBundle(STATE_MUSIC, Bundle().also { page.saveState(it) }) }
+        outState.putBoolean(STATE_ON_MUSIC, web != video)
     }
 
     override fun onDestroy() {
         searchDialog?.dismiss()
-        root.removeView(web)
-        web.destroy()
+        allPages().forEach {
+            pages.removeView(it)
+            it.destroy()
+        }
         super.onDestroy()
     }
 
@@ -254,7 +362,7 @@ class MainActivity : ComponentActivity() {
             settings.mediaPlaybackRequiresUserGesture = false
         }
 
-        addJavascriptInterface(PageBridge(), "DuruApp")
+        addJavascriptInterface(PageBridge(this), "DuruApp")
         val atDocumentStart = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
         if (atDocumentStart) {
             WebViewCompat.addDocumentStartJavaScript(
@@ -299,8 +407,6 @@ class MainActivity : ComponentActivity() {
     }
 
     private inner class PageClient(private val injectManually: Boolean) : WebViewClient() {
-        private var failed = false
-
         override fun shouldInterceptRequest(
             view: WebView, request: WebResourceRequest
         ): WebResourceResponse? =
@@ -318,7 +424,7 @@ class MainActivity : ComponentActivity() {
         }
 
         override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
-            failed = false
+            failedPages -= view
             val host = Uri.parse(url).host.orEmpty()
             if (injectManually && (host == "youtube.com" || host.endsWith(".youtube.com"))) {
                 view.evaluateJavascript(adFilter, null)
@@ -329,13 +435,13 @@ class MainActivity : ComponentActivity() {
             view: WebView, request: WebResourceRequest, error: WebResourceError
         ) {
             if (request.isForMainFrame) {
-                failed = true
-                showError(true)
+                failedPages += view
+                updateError()
             }
         }
 
         override fun onPageFinished(view: WebView, url: String) {
-            showError(failed)
+            updateError()
         }
 
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
@@ -388,5 +494,12 @@ class MainActivity : ComponentActivity() {
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
         ViewCompat.requestApplyInsets(root)
+    }
+
+    private companion object {
+        const val STATE_VIDEO = "video"
+        const val STATE_MUSIC = "music"
+        const val STATE_ON_MUSIC = "onMusic"
+        const val OFF_SCREEN = 100_000f
     }
 }

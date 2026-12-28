@@ -45,6 +45,17 @@ class UrlRulesTest {
     }
 
     @Test
+    fun keepsMusicLinksInMusic() {
+        val song = UrlRules.pageFor("https://music.youtube.com/watch?v=abcdefghijk&si=x")!!
+        assertEquals("https://music.youtube.com/watch?v=abcdefghijk&si=x", song)
+        assertTrue(UrlRules.isMusic(song))
+        assertFalse(UrlRules.isMusic(UrlRules.pageFor("https://youtu.be/abcdefghijk")!!))
+        assertTrue(UrlRules.opensInApp("https", "music.youtube.com"))
+        // Televisions have no separate music site: the song opens in the TV interface.
+        assertEquals("https://www.youtube.com/tv#/watch?v=abcdefghijk", UrlRules.tvPageFor(song))
+    }
+
+    @Test
     fun encodesTvSearches() {
         assertEquals(
             "https://www.youtube.com/tv#/search?q=%C5%9Fark%C4%B1%20%26%20'%22".replace("'", "%27"),
