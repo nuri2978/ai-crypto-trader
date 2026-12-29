@@ -6,7 +6,8 @@
     android:viewportHeight="24">
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M12,2 C12,2 6,9.5 6,13.5 A6,6 0 0,0 18,13.5 C18,9.5 12,2 12,2 Z" />
+        android:fillType="evenOdd"
+        android:pathData="M12,2 C12,2 6,9.5 6,13.5 A6,6 0 0,0 18,13.5 C18,9.5 12,2 12,2 Z M10.2,10.2 L10.2,16.4 L15.3,13.3 Z" />
     <path
         android:pathData="M5,21 Q12,23.5 19,21"
         android:strokeWidth="1.8"

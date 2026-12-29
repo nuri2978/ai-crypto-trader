@@ -1,21 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- A water drop above two ripples: "duru" means clear, like still water. -->
+<!-- A water drop with a play sign cut out of it, above two ripples. The sign is a hole, so
+     it also shows in Android's single-color themed icons. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
     <path
-        android:fillColor="#5FD3BC"
-        android:pathData="M54,26 C54,26 41,42 41,51 A13,13 0 0,0 67,51 C67,42 54,26 54,26 Z" />
+        android:fillColor="#FF7A59"
+        android:fillType="evenOdd"
+        android:pathData="M54,20 C54,20 36,41 36,53 A18,18 0 0,0 72,53 C72,41 54,20 54,20 Z M49,43.5 L49,62.5 L64.5,53 Z" />
     <path
-        android:pathData="M40,70 Q54,76 68,70"
-        android:strokeWidth="4"
-        android:strokeColor="#F2C57C"
-        android:strokeLineCap="round" />
-    <path
-        android:pathData="M34,77 Q54,86 74,77"
-        android:strokeWidth="4"
-        android:strokeColor="#F2C57C"
+        android:pathData="M41,76 Q54,82 67,76 M37,82 Q54,90 71,82"
+        android:strokeWidth="3.5"
+        android:strokeColor="#5FD3BC"
         android:strokeLineCap="round" />
 </vector>
