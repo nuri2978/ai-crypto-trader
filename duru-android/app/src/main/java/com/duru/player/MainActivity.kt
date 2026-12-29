@@ -51,13 +51,19 @@ class MainActivity : ComponentActivity() {
     private lateinit var tabs: LinearLayout
 
     /** YouTube, or its TV interface on televisions. */
-    private lateinit var video: WebView
+    private lateinit var video: PageView
 
     /** YouTube Music, created the first time its tab is opened. Phones only. */
-    private var music: WebView? = null
+    private var music: PageView? = null
 
     /** The page on screen: [video] or [music]. */
-    private lateinit var web: WebView
+    private lateinit var web: PageView
+
+    /** The page the media notification controls, or null when there is none. Phones only. */
+    private var soundPage: PageView? = null
+    private var soundIsPlaying = false
+    private var inForeground = false
+
     private val failedPages = mutableSetOf<WebView>()
     private lateinit var errorView: View
     private lateinit var retryButton: Button
@@ -116,9 +122,14 @@ class MainActivity : ComponentActivity() {
                 isTv -> pressInPage("back")
                 web.canGoBack() -> web.goBack()
                 web != video -> show(video)
+                // Leaving with Back keeps the sound, like leaving with Home.
+                soundIsPlaying -> moveTaskToBack(true)
                 else -> finish()
             }
         }
+
+        PlaybackService.onCommand = ::onMediaCommand
+        PlaybackService.onStopped = ::onPlaybackStopped
 
         val videoState = savedInstanceState?.getBundle(STATE_VIDEO)
         val musicState = savedInstanceState?.getBundle(STATE_MUSIC)
@@ -152,18 +163,64 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        inForeground = true
         allPages().forEach(WebView::onResume)
     }
 
     override fun onPause() {
-        allPages().forEach(WebView::onPause)
+        inForeground = false
+        if (soundPage == null) {
+            allPages().forEach(WebView::onPause)
+        } else if (soundIsPlaying && !isInMultiWindowMode) {
+            // Fullscreen video plays in a separate view that Android would stop.
+            exitFullscreen()
+        }
         CookieManager.getInstance().flush()
         super.onPause()
     }
 
     override fun onStop() {
-        allPages().forEach(::pauseMedia)
+        val page = soundPage
+        if (page == null) {
+            allPages().forEach(::pauseMedia)
+        } else if (soundIsPlaying) {
+            // If hiding the app stopped the page anyway, start it again.
+            page.postDelayed({
+                if (!inForeground && soundPage == page) page.evaluateJavascript(
+                    "window.__duruMedia && __duruMedia('play')", null
+                )
+            }, 700)
+        }
         super.onStop()
+    }
+
+    /** A page reports what it plays. The last one that made sound owns the controls. */
+    private fun onPageState(page: PageView, state: NowPlaying) {
+        if (isTv || isDestroyed || (!state.playing && page != soundPage)) return
+        soundPage = page
+        soundIsPlaying = state.playing
+        if (PlaybackService.update(this, state)) {
+            allPages().forEach { it.keepPlaying = true }
+        } else {
+            onPlaybackStopped()
+        }
+    }
+
+    private fun onMediaCommand(command: String, value: Long) {
+        soundPage?.evaluateJavascript("window.__duruMedia && __duruMedia('$command', $value)", null)
+    }
+
+    /** The service has ended: from here on the pages rest whenever the app is hidden. */
+    private fun onPlaybackStopped() {
+        soundPage = null
+        soundIsPlaying = false
+        allPages().forEach {
+            it.keepPlaying = false
+            if (!inForeground) {
+                pauseMedia(it)
+                it.onPause()
+            }
+        }
     }
 
     private fun allPages() = listOfNotNull(video, music)
@@ -173,7 +230,7 @@ class MainActivity : ComponentActivity() {
     )
 
     /** Opens [link] or [state] in the Music page, creating it (at its home page) if needed. */
-    private fun openMusic(link: String?, state: Bundle? = null): WebView {
+    private fun openMusic(link: String?, state: Bundle? = null): PageView {
         val existing = music
         if (existing != null) {
             link?.let(existing::loadUrl)
@@ -181,6 +238,7 @@ class MainActivity : ComponentActivity() {
         }
         return createWebView().also {
             music = it
+            it.keepPlaying = soundPage != null
             pages.addView(it, 0, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             if (state == null || it.restoreState(state) == null) {
                 it.loadUrl(link ?: UrlRules.MUSIC_HOME)
@@ -188,7 +246,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun show(page: WebView) {
+    private fun show(page: PageView) {
         web = page
         for (each in allPages()) {
             val active = each == page
@@ -214,7 +272,7 @@ class MainActivity : ComponentActivity() {
     private fun createTabs() = LinearLayout(this).apply {
         val gap = (14 * resources.displayMetrics.density).toInt()
         isVisible = !isTv
-        fun tab(label: Int, open: () -> WebView) = addView(TextView(context).apply {
+        fun tab(label: Int, open: () -> PageView) = addView(TextView(context).apply {
             setText(label)
             textSize = 15f
             typeface = Typeface.DEFAULT_BOLD
@@ -256,7 +314,7 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Called by adfilter.js. Any frame can reach these, so they only do harmless things. */
-    private inner class PageBridge(private val page: WebView) {
+    private inner class PageBridge(private val page: PageView) {
         @JavascriptInterface
         fun exit() = runOnUiThread { if (isTv) finish() }
 
@@ -265,6 +323,18 @@ class MainActivity : ComponentActivity() {
 
         @JavascriptInterface
         fun keyboard() = runOnUiThread { if (page == web) showKeyboard(page) }
+
+        @JavascriptInterface
+        fun state(
+            playing: Boolean, title: String, artist: String, position: Double, duration: Double
+        ) = runOnUiThread {
+            onPageState(
+                page,
+                NowPlaying(
+                    playing, title, artist, (position * 1000).toLong(), (duration * 1000).toLong()
+                ),
+            )
+        }
 
         @JavascriptInterface
         fun playing() = runOnUiThread { allPages().filter { it != page }.forEach(::pauseMedia) }
@@ -331,6 +401,9 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        PlaybackService.onCommand = null
+        PlaybackService.onStopped = null
+        PlaybackService.stop(this)
         searchDialog?.dismiss()
         allPages().forEach {
             pages.removeView(it)
@@ -349,7 +422,7 @@ class MainActivity : ComponentActivity() {
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private fun createWebView() = WebView(this).apply {
+    private fun createWebView() = PageView(this).apply {
         setBackgroundColor(getColor(R.color.background))
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
@@ -359,8 +432,9 @@ class MainActivity : ComponentActivity() {
             settings.userAgentString = UrlRules.TV_USER_AGENT
             settings.useWideViewPort = true
             settings.loadWithOverviewMode = true
-            settings.mediaPlaybackRequiresUserGesture = false
         }
+        // The next song must start by itself, also from the notification.
+        settings.mediaPlaybackRequiresUserGesture = false
 
         addJavascriptInterface(PageBridge(this), "DuruApp")
         val atDocumentStart = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
@@ -425,6 +499,10 @@ class MainActivity : ComponentActivity() {
 
         override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
             failedPages -= view
+            // A full page load ends what the old page was playing.
+            if (view == soundPage && soundIsPlaying) {
+                onPageState(soundPage!!, NowPlaying(false, getString(R.string.app_name), "", 0, 0))
+            }
             val host = Uri.parse(url).host.orEmpty()
             if (injectManually && (host == "youtube.com" || host.endsWith(".youtube.com"))) {
                 view.evaluateJavascript(adFilter, null)

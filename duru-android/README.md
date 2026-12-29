@@ -16,6 +16,12 @@ Telefonda alttaki **Video** ve **Müzik** sekmeleri YouTube ile YouTube Music'i 
 
 Televizyonda sekme yoktur: YouTube Music sitesi TV tarayıcılarını kabul etmez. Orada TV arayüzünün sol menüsündeki **Müzik** bölümü kullanılır.
 
+## Arka planda oynatma (telefon)
+
+Uygulamadan çıkınca veya ekran kapanınca ses sürer. Bildirimde, kilit ekranında ve kulaklıkta oynat/duraklat, önceki, sonraki ve ileri sarma çalışır. Kulaklık çıkınca ses durur. Uygulama son uygulamalar listesinden kaydırılınca veya 10 dakika duraklatılmış kalınca oynatma biter. Televizyonda uygulamadan çıkınca video durur.
+
+Bazı telefonlar (Xiaomi, Huawei, Oppo, Samsung…) pil tasarrufu için uygulamayı kapatabilir; o zaman ayarlardan Duru'nun pil kullanımını "Kısıtlamasız" yapın.
+
 ## Android TV / Google TV
 
 Aynı APK televizyona da kurulur (ör. "Downloader" uygulaması veya `adb install` ile). Samsung (Tizen), LG (webOS) ve diğer Android olmayan televizyonlarda çalışmaz; bunlara bir Android TV kutusu/çubuğu takılabilir.
@@ -34,7 +40,7 @@ TV arayüzüne YouTube yalnızca TV tarayıcılarını aldığı için uygulama 
 - Reklam engelleme YouTube Hizmet Şartları'na aykırıdır; kişisel kullanım içindir. Play Store bu tür uygulamaları kabul etmez.
 - YouTube sitesini değiştirdiğinde filtre bozulabilir; güncellenecek yer `adfilter.js` dosyasıdır.
 - Google, uygulama içi tarayıcılarda oturum açmayı reddedebilir. İzlemek için oturum gerekmez.
-- Videoya gömülü sponsor bölümleri atlanmaz. Arka planda oynatma yoktur: uygulamadan çıkınca veya ekran kapanınca video ve müzik durur.
+- Videoya gömülü sponsor bölümleri atlanmaz.
 
 ## Derleme
 

@@ -1,14 +1,17 @@
 package com.duru.player
 
+import android.app.Notification
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
 import android.widget.TextView
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -75,6 +78,63 @@ class MainActivityTest {
         controller.recreate()
         assertTrue(controller.get().tab("Müzik").isSelected)
         controller.pause().stop().destroy()
+    }
+
+    private fun report(page: WebView, playing: Boolean) {
+        val bridge = shadowOf(page).getJavascriptInterface("DuruApp")
+        bridge.javaClass.getMethod(
+            "state", Boolean::class.java, String::class.java, String::class.java,
+            Double::class.java, Double::class.java,
+        ).invoke(bridge, playing, "Parça", "Sanatçı", 1.5, 60.0)
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    @Test
+    fun soundGoesOnInTheBackgroundUntilStopped() {
+        val app = shadowOf(RuntimeEnvironment.getApplication())
+        val controller = open()
+        val page = controller.get().webViews().single() as PageView
+
+        report(page, playing = false)
+        assertNull("Nothing played yet", app.nextStartedService)
+        report(page, playing = true)
+        assertEquals(PlaybackService::class.java.name, app.nextStartedService.component!!.className)
+        assertTrue(page.keepPlaying)
+
+        val service = Robolectric.buildService(PlaybackService::class.java).create()
+        service.get().onStartCommand(Intent(), 0, 1)
+        val note = shadowOf(service.get()).lastForegroundNotification
+        assertEquals("Parça", note.extras.getString(Notification.EXTRA_TITLE))
+        assertEquals("Duraklat", note.actions[1].title)
+
+        controller.pause().stop()
+        assertFalse("The page must not be paused", shadowOf(page).wasOnPauseCalled())
+
+        service.get().onStartCommand(Intent("next"), 0, 2)
+        assertTrue(shadowOf(page).lastEvaluatedJavascript.contains("__duruMedia('next'"))
+
+        report(page, playing = false)
+        val paused = shadowOf(service.get()).lastForegroundNotification
+        assertEquals("Oynat", paused.actions[1].title)
+
+        service.destroy()
+        assertFalse(page.keepPlaying)
+        assertTrue("At rest once playback has ended", shadowOf(page).wasOnPauseCalled())
+    }
+
+    @Test
+    fun withoutSoundThePageRestsInTheBackground() {
+        val controller = open()
+        controller.pause().stop()
+        assertTrue(shadowOf(controller.get().webViews().single()).wasOnPauseCalled())
+    }
+
+    @Test
+    fun backKeepsPlayingInsteadOfClosing() {
+        val activity = open().get()
+        report(activity.webViews().single(), playing = true)
+        activity.onBackPressedDispatcher.onBackPressed()
+        assertFalse(activity.isFinishing)
     }
 
     @Test

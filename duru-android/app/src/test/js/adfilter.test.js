@@ -8,7 +8,7 @@ const vm = require('node:vm');
 const source = fs.readFileSync(path.join(__dirname, '../../main/assets/adfilter.js'), 'utf8');
 
 function page(pathname = '/watch') {
-  const state = { ad: false, tick: null, on: {} };
+  const state = { ad: false, tick: null, ticks: [], on: {} };
   const video = { muted: false, currentTime: 0, duration: 15 };
   const player = {
     classList: { contains: () => state.ad },
@@ -22,16 +22,16 @@ function page(pathname = '/watch') {
     Response,
     location: { pathname, hash: '' },
     addEventListener() {},
-    setInterval: (fn) => { state.tick = fn; },
+    setInterval: (fn) => { state.tick = fn; state.ticks.push(fn); },
     document: {
       head: { appendChild() {} },
       getElementById: () => null,
       createElement: () => ({}),
       addEventListener: (type, fn) => { state.on[type] = fn; },
-      querySelector: () => player,
+      querySelector: (selector) => (selector === '.html5-video-player' ? player : null),
     },
   });
-  vm.runInContext('var window = globalThis;', context);
+  vm.runInContext('var window = globalThis; var top = globalThis;', context);
   vm.runInContext(source, context);
   return { context, state, video, Response };
 }
@@ -104,4 +104,30 @@ test('sound in one page is reported so the app can pause the other', () => {
   assert.strictEqual(calls, 1);
   state.on.volumechange({ target: { paused: true, muted: false } });
   assert.strictEqual(calls, 1);
+});
+
+test('the app hears what plays in the background and can control it', () => {
+  const { context, state, video } = page();
+  const reports = [];
+  context.DuruApp = { state: (...args) => reports.push(args) };
+  context.document.title = 'Piyano - YouTube';
+  const tick = () => state.ticks.forEach((fn) => fn());
+  Object.assign(video, {
+    paused: false, muted: true, currentTime: 3,
+    play() { this.paused = false; }, pause() { this.paused = true; },
+  });
+  tick();
+  assert.deepStrictEqual(reports, [], 'a muted preview is not playback');
+  video.muted = false;
+  tick();
+  tick();
+  assert.deepStrictEqual(reports, [[true, 'Piyano', '', 3, 15]]);
+  context.__duruMedia('pause');
+  tick();
+  assert.strictEqual(reports.length, 2);
+  assert.strictEqual(reports[1][0], false);
+  context.__duruMedia('seek', 9);
+  assert.strictEqual(video.currentTime, 9);
+  assert.strictEqual(context.document.hidden, false);
+  assert.strictEqual(page('/tv').context.__duruMedia, undefined);
 });

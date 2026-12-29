@@ -147,6 +147,63 @@
       const tapped = !navigator.userActivation || navigator.userActivation.isActive;
       if (tapped && window.DuruApp && event.target.matches('input, textarea')) DuruApp.keyboard();
     });
+    if (window === window.top) backgroundPlayback();
+  }
+
+  // Phone: tell the app what is playing, take commands from its notification, and keep the
+  // page from pausing itself when the app goes to the background.
+  function backgroundPlayback() {
+    Object.defineProperty(document, 'hidden', { get: () => false });
+    Object.defineProperty(document, 'visibilityState', { get: () => 'visible' });
+    window.addEventListener('visibilitychange', (event) => event.stopImmediatePropagation(), true);
+
+    const player = () => document.querySelector('.html5-video-player');
+    const media = () => (player() || document).querySelector('video');
+    const text = (selector) => {
+      const element = document.querySelector(selector);
+      return element ? element.textContent.trim() : '';
+    };
+
+    let started = false;
+    let last = '';
+    const report = (force) => {
+      if (!window.DuruApp || !DuruApp.state) return;
+      const v = media();
+      // Muted previews in the feed are not playback; an ad muted by us is a short interruption.
+      const playing = !!v && !v.paused && !v.ended && (!v.muted || mutedByUs);
+      if (!started && !playing) return;
+      started = true;
+      const p = player();
+      const data = (p && p.getVideoData && p.getVideoData()) || {};
+      const title = text('ytmusic-player-bar .title') || data.title ||
+        document.title.replace(/ - YouTube( Music)?$/, '');
+      const artist = text('ytmusic-player-bar .byline') || data.author || '';
+      const duration = v && Number.isFinite(v.duration) ? v.duration : 0;
+      const key = [playing, title, artist, Math.round(duration)].join('\n');
+      if (key === last && force !== true) return;
+      last = key;
+      DuruApp.state(playing, title, artist, v ? v.currentTime : 0, duration);
+    };
+    setInterval(report, 500);
+    document.addEventListener('seeked', () => report(true), true);
+
+    window.__duruMedia = (command, value) => {
+      const v = media();
+      const p = player();
+      if (command === 'next' || command === 'previous') {
+        const button = document.querySelector(`ytmusic-player-bar .${command}-button`);
+        const method = command === 'next' ? 'nextVideo' : 'previousVideo';
+        if (button) button.click(); else if (p && p[method]) p[method]();
+      } else if (!v) {
+        return;
+      } else if (command === 'play') {
+        v.play();
+      } else if (command === 'pause') {
+        v.pause();
+      } else if (command === 'seek') {
+        v.currentTime = value;
+      }
+    };
   }
 
   // 5. Video and Music are separate pages in one app: when one makes sound, the app pauses
