@@ -1,6 +1,8 @@
-# Duru – reklamsız video izleme (Android telefon ve Android TV)
+# yTube – reklamsız video izleme (Android telefon ve Android TV)
 
 YouTube'un mobil sitesini kendi penceresinde açan ve reklamları ayıklayan küçük bir Android uygulaması (Android 8.0+). Televizyonda YouTube'un kumandaya uygun TV arayüzünü açar. YouTube veya Google ile bağlantısı yoktur; YouTube Google'ın markasıdır.
+
+Uygulamanın ilk adı Duru'ydu; klasör (`duru-android`) ve paket adı (`com.duru.player`) güncellemeler eskisinin üzerine kurulabilsin diye aynı kaldı.
 
 ## Nasıl çalışır
 
@@ -8,7 +10,7 @@ YouTube'un mobil sitesini kendi penceresinde açan ve reklamları ayıklayan kü
 2. **Oynatıcı verisi** (`assets/adfilter.js`): reklam planı, oynatıcı görmeden veriden silinir.
 3. **Yedek:** yine de başlayan reklam sessize alınır ve sonuna sarılır; akıştaki reklam kartları gizlenir.
 
-Tam ekran, geri tuşu, "Paylaş → Duru" ve YouTube bağlantılarını açma desteklenir. Diğer siteler tarayıcıda açılır. Uygulama kendisi veri toplamaz.
+Tam ekran, geri tuşu, "Paylaş → yTube" ve YouTube bağlantılarını açma desteklenir. Diğer siteler tarayıcıda açılır. Uygulama kendisi veri toplamaz.
 
 ## Video ve Müzik
 
@@ -20,7 +22,7 @@ Televizyonda sekme yoktur: YouTube Music sitesi TV tarayıcılarını kabul etme
 
 Uygulamadan çıkınca veya ekran kapanınca ses sürer. Bildirimde, kilit ekranında ve kulaklıkta oynat/duraklat, önceki, sonraki ve ileri sarma çalışır. Kulaklık çıkınca ses durur. Uygulama son uygulamalar listesinden kaydırılınca veya 10 dakika duraklatılmış kalınca oynatma biter. Televizyonda uygulamadan çıkınca video durur.
 
-Bazı telefonlar (Xiaomi, Huawei, Oppo, Samsung…) pil tasarrufu için uygulamayı kapatabilir; o zaman ayarlardan Duru'nun pil kullanımını "Kısıtlamasız" yapın.
+Bazı telefonlar (Xiaomi, Huawei, Oppo, Samsung…) pil tasarrufu için uygulamayı kapatabilir; o zaman ayarlardan yTube'un pil kullanımını "Kısıtlamasız" yapın.
 
 ## Android TV / Google TV
 

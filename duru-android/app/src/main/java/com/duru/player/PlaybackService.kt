@@ -65,7 +65,7 @@ class PlaybackService : Service() {
         wifiLock = applicationContext.getSystemService(WifiManager::class.java)
             .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "duru:playback")
             .apply { setReferenceCounted(false) }
-        session = MediaSession(this, "Duru").apply {
+        session = MediaSession(this, "yTube").apply {
             setCallback(object : MediaSession.Callback() {
                 override fun onPlay() = send("play")
                 override fun onPause() = send("pause")

@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Duru</string>
+    <string name="app_name">yTube</string>
     <string name="load_error">Sayfa açılamadı. İnternet bağlantınızı kontrol edin.</string>
     <string name="retry">Tekrar dene</string>
     <string name="search">Ara</string>

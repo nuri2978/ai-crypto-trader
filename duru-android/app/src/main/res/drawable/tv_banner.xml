@@ -1,15 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Android TV home screen tile: the app's water drop next to the word "duru". -->
+<!-- Android TV home screen tile: the app's water drop next to the word "yTube". -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="320dp"
     android:height="180dp"
     android:viewportWidth="320"
     android:viewportHeight="180">
     <path android:fillColor="#12343B" android:pathData="M0,0h320v180h-320z" />
+    <group android:translateX="-18">
     <path android:fillColor="#FF7A59" android:fillType="evenOdd"
         android:pathData="M78,36 C78,36 54,66 54,84 A24,24 0 0,0 102,84 C102,66 78,36 78,36 Z M71,71 L71,97 L92,84 Z" />
     <path android:pathData="M54,120 Q78,130 102,120 M44,132 Q78,147 112,132"
         android:strokeWidth="6" android:strokeColor="#5FD3BC" android:strokeLineCap="round" />
-    <path android:pathData="M168,62 V114 M168,97 A17,17 0 1,1 134,97 A17,17 0 1,1 168,97 M184,80 V100 A14,14 0 0,0 212,100 V80 M212,100 V114 M228,80 V114 M228,94 Q230,80 246,81 M258,80 V100 A14,14 0 0,0 286,100 V80 M286,100 V114"
-        android:strokeWidth="8" android:strokeColor="#E3F1F0" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    </group>
+    <path android:pathData="M118,80 V96 A11,11 0 0,0 140,96 V80 M140,96 V118 A11,11 0 0,1 120,124 M150,64 H180 M165,64 V114 M190,80 V103 A11,11 0 0,0 212,103 V80 M212,103 V114 M225,62 V114 M225,100 A14,14 0 1,1 253,100 A14,14 0 1,1 225,100 M264,100 H292 A14,14 0 1,0 287,110.7"
+        android:strokeWidth="7" android:strokeColor="#E3F1F0" android:strokeLineCap="round" android:strokeLineJoin="round" />
 </vector>
